@@ -26,11 +26,11 @@ dropdown, optionally select part of it, and any MIDI note (or the Play button) p
   audio is kept in memory, no re-loading). History keeps the last 40 steps and at most 512 MB of
   removed audio; loading a project starts with an empty history.
 * **SPEED and LEVEL (right of the waveform):** SPEED is the playback rate, x0.25 to x4 (logarithmic,
-  x1 in the middle; it changes pitch and length). LEVEL is the volume in dB, -60 to 0 (0 dB = unchanged, the bottom of the range is silence). Both apply live and knob
+  x1 in the middle; it changes pitch and length). LEVEL is the volume in dB (0 dB = unchanged): every halving of the knob position is -6 dB (50 % = -6, 25 % = -12, 12.5 % = -18); below -60 dB (the very bottom) is silence. Both apply live and knob
   moves are smoothed. Double-click a knob to reset it. Flip **ENV / KNOB** under a control to replace the
   knob with an envelope: click empty space to add a point (up to 8), drag points, double-click a point to
   remove it. The envelope plays over the length of the selected part of the file (left = start of the
-  selection, right = its end). The first and last points only move up and down. The LEVEL envelope axis is dB too (bottom = silence, top = 0 dB), so its slopes are fades that are even to the ear. The default LEVEL
+  selection, right = its end). The first and last points only move up and down. The LEVEL envelope height follows the same scale as the knob (top = 0 dB, half = -6 dB, bottom = silence). Projects saved with the older dB-linear axis keep each point's loudness when opened. The default LEVEL
   envelope is a gate (instant start, hold, drop at the end); drag its second point to make an attack.
   **Zoom the envelope:** wheel = zoom time, Ctrl + wheel = zoom value, Shift + wheel = pan time,
   Alt + wheel = pan value (axis labels appear when zoomed; while dragging a point you see its exact
@@ -39,7 +39,8 @@ dropdown, optionally select part of it, and any MIDI note (or the Play button) p
 * **Timeline (lower panel):** shows the selected part on a time axis in ms (0 = the moment you
   trigger). **SCALE** sets how much time the panel spans, 100 to 5000 ms. The **handle** under the
   waveform delays the sound: drag it (or click the track) and the waveform slides along the ruler;
-  double-click it to reset to 0. The delay is real: the file starts that many ms after the note.
+  double-click it to reset to 0. The waveforms show the current SPEED (length) and LEVEL (height),
+  knob or envelope, and follow edits live. The delay is real: the file starts that many ms after the note.
   Each file keeps its own delay (saved with the project), ready for several players layered together.
 * **Play** sends the same trigger as MIDI note 60 (middle C, velocity 100) so you can audition
   without drawing a note. It needs the host to be processing audio (in REAPER: arm/monitor the
@@ -62,6 +63,9 @@ dropdown, optionally select part of it, and any MIDI note (or the Play button) p
 * Files decode on background threads (low priority), in chunks, and are published to the audio
   thread through atomic pointers. Removed samples are freed only after the audio thread has moved
   on, so a block in flight can never read freed memory.
+* Timeline modulation: no timer. An edit marks the outline stale and requests a repaint; it is
+  rebuilt in `paint()`, at most once per frame. SPEED re-reads the audio columns; LEVEL only
+  rescales the cached ones. The audio thread is not involved.
 * Waveform: peaks are computed once at load. The outline is rebuilt only when the file or window
   size changes (cost proportional to window width). The waveform is a cached image; dragging a
   selection repaints only a thin transparent layer.
