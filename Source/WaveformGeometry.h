@@ -2,6 +2,7 @@
 
 #include <juce_graphics/juce_graphics.h>
 
+#include "Envelope.h"
 #include "SampleData.h"
 
 #include <cmath>
@@ -27,6 +28,26 @@ namespace waveform
     void buildTimelineOutline (const SampleData& sample, int regionStart, int regionEnd, double scaleMs,
                                juce::Rectangle<float> area, juce::Path& outline,
                                std::vector<float>& scratchTop, std::vector<float>& scratchBottom);
+
+    // The timeline outline with SPEED and LEVEL applied, in two stages so that each change costs
+    // only what it has to:
+    //   1. buildTimelineColumns  reads the audio. Depends on sample, region, scale, width and SPEED.
+    //   2. buildModulatedOutline scales those columns by the LEVEL and makes the path. No audio access.
+    struct TimelineColumns
+    {
+        std::vector<float> min, max;     // audio range of each pixel column, before LEVEL
+        std::vector<float> pos;          // position in the region (0..1) at each column edge: size() + 1 values
+        int size() const noexcept        { return (int) min.size(); }
+    };
+
+    // speedTable == nullptr: knob mode, `speed` is used. Otherwise the envelope drives the speed.
+    void buildTimelineColumns (const SampleData& sample, int regionStart, int regionEnd, double scaleMs, double areaWidth,
+                               double speed, const mod::EnvTable* speedTable, TimelineColumns& columns);
+
+    // levelTable == nullptr: knob mode, `gain` is used. Otherwise the envelope drives the gain.
+    void buildModulatedOutline (const TimelineColumns& columns, float gain, const mod::EnvTable* levelTable,
+                                juce::Rectangle<float> area, juce::Path& outline,
+                                std::vector<float>& scratchTop, std::vector<float>& scratchBottom);
 
     // Smallest "nice" ruler step (1, 2, 5 x 10^n ms) that keeps ticks >= minSpacingPx apart.
     inline double niceTickStepMs (double scaleMs, double widthPx, double minSpacingPx) noexcept

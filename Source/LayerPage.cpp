@@ -39,6 +39,7 @@ LayerPage::LayerPage (SamplerProcessor& p, int layerIndex)
     selection.onCommit = [this] (int start, int end) { library.setRegion (library.getSelected(), start, end); };
     addAndMakeVisible (selection);                       // above the waveform
 
+    speedControl.onChange = levelControl.onChange = [this] { if (onModulationChanged) onModulationChanged (index); };
     addAndMakeVisible (speedControl);
     addAndMakeVisible (levelControl);
 

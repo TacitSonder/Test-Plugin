@@ -49,14 +49,21 @@ ModControl::ModControl (const juce::String& t, ModParam& p, perf::Monitor& pm) :
             (double) param.getMin(), (double) param.getMax(),
             [] (double s, double e, double n) { return s * std::pow (e / s, n); },
             [] (double s, double e, double v) { return std::log (v / s) / std::log (e / s); }));
-    else
-        knob.setRange ((double) param.getMin(), (double) param.getMax(), 0.1);      // dB in 0.1 steps
+    else                                                     // -6 dB per halving of the knob travel
+    {
+        juce::NormalisableRange<double> range (
+            (double) param.getMin(), (double) param.getMax(),
+            [] (double, double, double p) { return ModParam::levelDbFromPosition (p); },
+            [] (double, double, double db) { return ModParam::levelPositionFromDb (db); });
+        range.interval = 0.1;                                // dB in 0.1 steps
+        knob.setNormalisableRange (range);
+    }
 
     knob.setDoubleClickReturnValue (true, (double) param.getDefault());
-    knob.onValueChange = [this] { param.setKnob ((float) knob.getValue()); };
+    knob.onValueChange = [this] { param.setKnob ((float) knob.getValue()); changed(); };
     addAndMakeVisible (knob);
 
-    editor.onChanged = [this] (const mod::Envelope& e) { param.setEnvelope (e); };
+    editor.onChanged = [this] (const mod::Envelope& e) { param.setEnvelope (e); changed(); };
     editor.defaultEnvelope = [this] { return param.getDefaultEnvelope(); };
     editor.yLabel = [this] (float n)
     {
@@ -67,7 +74,7 @@ ModControl::ModControl (const juce::String& t, ModParam& p, perf::Monitor& pm) :
     };
     addChildComponent (editor);
 
-    modeSwitch.onChange = [this] (bool env) { param.setEnvelopeMode (env); applyMode (env); };
+    modeSwitch.onChange = [this] (bool env) { param.setEnvelopeMode (env); applyMode (env); changed(); };
     addAndMakeVisible (modeSwitch);
 
     refresh();
@@ -79,6 +86,7 @@ void ModControl::refresh()
     editor.setEnvelope (param.getEnvelope());
     modeSwitch.setEnvelopeMode (param.isEnvelopeMode());
     applyMode (param.isEnvelopeMode());
+    changed();                                        // e.g. a project was loaded
 }
 
 void ModControl::setAccent (juce::Colour c)

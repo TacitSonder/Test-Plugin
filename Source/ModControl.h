@@ -32,6 +32,7 @@ class ModControl : public juce::Component
 public:
     ModControl (const juce::String& title, ModParam&, perf::Monitor&);
 
+    std::function<void()> onChange;                   // the ModParam was changed (or re-read)
     void refresh();                                   // re-read everything from the ModParam
     void setAccent (juce::Colour c);                  // the layer's colour: knob arc, envelope, switch
 
@@ -40,6 +41,7 @@ public:
 
 private:
     void applyMode (bool envelopeMode);
+    void changed()                                    { if (onChange) onChange(); }
 
     juce::String title;
     ModParam& param;

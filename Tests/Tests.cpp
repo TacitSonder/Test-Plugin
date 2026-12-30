@@ -7,6 +7,7 @@
 
 #include "PerfMonitor.h"
 #include "PluginProcessor.h"
+#include "PluginEditor.h"
 #include "Region.h"
 #include "SampleLibrary.h"
 #include "SamplerEngine.h"
@@ -591,6 +592,114 @@ int main()
             CHECK (text.contains (name), name);
     }
 
+    std::printf ("[timeline] waveform follows speed and level\n");
+    {
+        perf::Monitor pm; SampleLibrary lib (pm); LayerParams lp (pm); SamplerEngine eng (lib, lp, pm);
+        CHECK (loadAll (lib, { p3 }), "loaded");
+        const auto s = lib.getSample (0);
+        const juce::Rectangle<float> area (0.0f, 0.0f, 400.0f, 200.0f);
+        const double scale = 200.0;                                             // 24 frames per column
+        waveform::TimelineColumns cols; juce::Path path, plain; std::vector<float> a, b;
+        auto draw = [&] (double speed, const mod::EnvTable* st, float gain, const mod::EnvTable* lt)
+        {
+            waveform::buildTimelineColumns (*s, 0, 5000, scale, 400.0, speed, st, cols);
+            waveform::buildModulatedOutline (cols, gain, lt, area, path, a, b);
+            return path.getBounds();
+        };
+
+        waveform::buildTimelineOutline (*s, 0, 5000, scale, area, plain, a, b);
+        const auto full = draw (1.0, nullptr, 1.0f, nullptr);
+        CHECK (path.toString() == plain.toString(), "speed x1 + 0 dB draws exactly the plain outline");
+        CHECK (std::abs (draw (2.0, nullptr, 1.0f, nullptr).getWidth() - full.getWidth() * 0.5f) <= 1.5f, "speed x2: half as long");
+        waveform::buildTimelineColumns (*s, 0, 4000, scale, 400.0, 1.0, nullptr, cols);       // short enough to fit when doubled
+        const int atX1 = cols.size();
+        waveform::buildTimelineColumns (*s, 0, 4000, scale, 400.0, 0.5, nullptr, cols);
+        CHECK (std::abs (cols.size() - 2 * atX1) <= 1, "speed x0.5: twice as long");
+        CHECK (std::abs (draw (1.0, nullptr, 0.5f, nullptr).getHeight() - full.getHeight() * 0.5f) <= 1.5f, "half gain: half as tall");
+        CHECK (draw (1.0, nullptr, 0.0f, nullptr).getHeight() <= 1.01f, "silence is a hairline");
+
+        // the picture matches what the engine renders, with both envelopes active
+        mod::Envelope sp; sp.count = 3; sp.pts = { { { 0.0f, 0.3f }, { 0.5f, 0.8f }, { 1.0f, 0.4f } } };
+        mod::Envelope lv; lv.count = 3; lv.pts = { { { 0.0f, 0.1f }, { 0.4f, 1.0f }, { 1.0f, 0.2f } } };
+        lp.speed.setEnvelope (sp); lp.speed.setEnvelopeMode (true);
+        lp.level.setEnvelope (lv); lp.level.setEnvelopeMode (true);
+        pm.prepare (48000.0); eng.prepare (48000.0);
+        auto o = run (eng, 24576, 512, [] (int bl, juce::MidiBuffer& m) { if (bl == 0) m.addEvent (noteOn (60, 127), 0); });
+        draw (1.0, &lp.speed.getUiTable(), 1.0f, &lp.level.getUiTable());
+
+        int length = (int) o.L.size();
+        while (length > 0 && o.L[(size_t) length - 1] == 0.0f) --length;
+        std::printf ("    rendered %d frames, drawn %d columns (= %d frames)\n", length, cols.size(), cols.size() * 24);
+        CHECK (std::abs (length - cols.size() * 24) <= 72, "drawn length = rendered length (within 3 px)");
+
+        double worst = 0.0;
+        const int perColumn = 24;
+        for (int c = 2; c + 3 < cols.size(); ++c)
+        {
+            float heard = 0.0f, drawnPeak = 0.0f;
+            for (int i = c * perColumn; i < (c + 1) * perColumn; ++i) heard = juce::jmax (heard, std::abs (o.L[(size_t) i]), std::abs (o.R[(size_t) i]));
+            for (int k = c - 2; k <= c + 2; ++k)                    // neighbours: a column is shorter than a period
+                drawnPeak = juce::jmax (drawnPeak, (100.0f - a[(size_t) k]) / 100.0f, (b[(size_t) k] - 100.0f) / 100.0f);
+            worst = juce::jmax (worst, (double) (heard - drawnPeak));
+        }
+        std::printf ("    rendered peak above drawn peak, worst: %.4f of full scale\n", worst);
+        CHECK (worst < 0.05, "drawn height covers the rendered level");
+    }
+
+    std::printf ("[timeline] edits redraw it, once per frame\n");
+    {
+        SamplerProcessor p;
+        p.getLibrary (0).addFiles ({ p3 });
+        CHECK (pumpUntil ([&] { return p.getLibrary (0).getNumLoaded() == 1; }), "loaded");
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        TimelineView* tl = nullptr;
+        for (auto* c : ed->getChildren())
+            if (auto* t = dynamic_cast<TimelineView*> (c)) tl = t;
+        juce::Slider* levelKnob = nullptr;
+        std::function<void (juce::Component&)> find = [&] (juce::Component& c)
+        {
+            if (auto* sl = dynamic_cast<juce::Slider*> (&c))
+                if (sl->isVisible() && sl->getMinimum() == -60.0 && levelKnob == nullptr) levelKnob = sl;
+            for (auto* child : c.getChildren()) find (*child);
+        };
+        find (*ed);
+        CHECK (tl != nullptr && levelKnob != nullptr, "found the timeline and the level knob");
+
+        if (tl != nullptr && levelKnob != nullptr)
+        {
+            CHECK (std::abs (levelKnob->proportionOfLengthToValue (0.5) + 6.0) < 0.051
+                   && std::abs (levelKnob->proportionOfLengthToValue (0.25) + 12.0) < 0.051
+                   && std::abs (levelKnob->valueToProportionOfLength (-18.0) - 0.125) < 1e-6, "knob travel: 50 % = -6, 25 % = -12, 12.5 % = -18 dB");
+
+            auto rebuilds = [&]
+            {
+                for (const auto& line : p.getPerf().buildReport())
+                    if (line.startsWith ("tlPath"))
+                        return juce::StringArray::fromTokens (line, " ", "").joinIntoString (" ").getTrailingIntValue();
+                return -1;
+            };
+            auto shot = [&] { return tl->createComponentSnapshot (tl->getLocalBounds()); };
+            auto differs = [] (const juce::Image& x, const juce::Image& y)
+            {
+                for (int yy = 0; yy < x.getHeight(); ++yy)
+                    for (int xx = 0; xx < x.getWidth(); ++xx)
+                        if (x.getPixelAt (xx, yy) != y.getPixelAt (xx, yy)) return true;
+                return false;
+            };
+
+            const auto before = shot();
+            rebuilds();
+            for (int i = 1; i <= 100; ++i)
+                levelKnob->setValue (-0.1 * i, juce::sendNotificationSync);
+            CHECK (rebuilds() == 0, "editing alone rebuilds nothing");
+            const auto after = shot();
+            CHECK (rebuilds() == 1, "100 edits, one paint: one rebuild");
+            CHECK (differs (before, after), "the picture changed");
+            shot();
+            CHECK (rebuilds() == 0, "nothing changed: nothing rebuilt");
+        }
+    }
+
     // ----------------------------------------------------------------- processor
     std::printf ("[mod] envelope model, table and lock-free hand-over\n");
     {
@@ -621,9 +730,30 @@ int main()
         CHECK (lp.level.getAudioValue() == 1.0f, "level: 0 dB is unity gain");
         lp.level.setKnob (-6.0206f);
         CHECK (std::abs (lp.level.getAudioValue() - 0.5f) < 1e-4f, "level: -6 dB is half the amplitude");
-        CHECK (std::abs (lp.level.unitsFromNorm (0.5) + 30.0f) < 1e-4f && std::abs (lp.level.toNorm (-15.0f) - 0.75) < 1e-9
-               && lp.level.fromNorm (1.0) == 1.0f && lp.level.fromNorm (0.0) == 0.0f && std::abs (lp.level.fromNorm (0.5) - 0.0316228f) < 1e-5f,
-               "level envelope axis: 0..1 maps to silence..-60 dB..0 dB");
+        for (const auto& [position, db] : { std::pair<double, float> { 1.0, 0.0f }, { 0.5, -6.0f }, { 0.25, -12.0f }, { 0.125, -18.0f }, { 0.0625, -24.0f } })
+            CHECK (std::abs (lp.level.unitsFromNorm (position) - db) < 1e-4f && std::abs (lp.level.toNorm (db) - position) < 1e-9, "level: -6 dB per halving of the position");
+        CHECK (lp.level.fromNorm (1.0) == 1.0f && lp.level.fromNorm (0.0) == 0.0f && std::abs (lp.level.fromNorm (0.5) - 0.501187f) < 1e-5f, "level axis: 0..1 maps to silence..0 dB");
+
+        lp.level.setKnob (0.0f);
+        const auto rev = lp.level.getRevision();
+        lp.level.setKnob (0.0f); lp.level.setEnvelopeMode (false);
+        CHECK (lp.level.getRevision() == rev, "setting the same value is not a change");
+        lp.level.setKnob (-3.0f);
+        CHECK (lp.level.getRevision() != rev, "a new value is a change");
+
+        // a project saved before the taper (no "taper" attribute): points keep their loudness
+        juce::XmlElement old ("Layer");
+        auto* lv = old.createNewChildElement ("Level");
+        lv->setAttribute ("env", 1);
+        for (const auto& [x, y] : { std::pair<double, double> { 0.0, 1.0 }, { 0.5, 0.9 }, { 1.0, 0.0 } })     // 0 dB, -6 dB, silence
+        { auto* pt = lv->createNewChildElement ("P"); pt->setAttribute ("x", x); pt->setAttribute ("y", y); }
+        lp.loadFrom (old);
+        const auto m = lp.level.getEnvelope();
+        CHECK (m.pts[0].y == 1.0f && std::abs (m.pts[1].y - 0.5f) < 1e-5f && m.pts[2].y == 0.0f, "old level envelope converted");
+        juce::XmlElement saved ("Layer"); lp.saveTo (saved);
+        lp.loadFrom (saved);
+        CHECK (std::abs (lp.level.getEnvelope().pts[1].y - 0.5f) < 1e-6f, "new project is not converted again");
+        lp.level.setEnvelopeMode (false);
 
         float lo = 0.0f, hi = 1.0f;
         mod::zoomRange (lo, hi, 0.5f, 0.5f);
@@ -692,8 +822,8 @@ int main()
         mod::Envelope down; down.count = 2; down.pts[0] = { 0.0f, 1.0f }; down.pts[1] = { 1.0f, 0.0f };
         lp.level.setEnvelope (down); lp.level.setEnvelopeMode (true);
         o = play();
-        err = 0; for (int i = 0; i < 4990; ++i) err = juce::jmax (err, (double) std::abs (o.L[(size_t) i] - std::pow (10.0, -3.0 * (double) i / 5000.0) * genL (i)));
-        CHECK (err < 5e-4, "level envelope follows the sound position, linear in dB");
+        err = 0; for (int i = 0; i < 4990; ++i) err = juce::jmax (err, (double) std::abs (o.L[(size_t) i] - (double) lp.level.fromNorm (1.0 - (double) i / 5000.0) * genL (i)));
+        CHECK (err < 5e-4, "level envelope follows the sound position, -6 dB per halving of height");
         lp.level.setEnvelopeMode (false);
 
         // speed envelope: flat at x1 changes nothing, flat at x2 equals the x2 knob

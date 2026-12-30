@@ -11,13 +11,23 @@ float ModParam::unitsFromNorm (double p) const noexcept
 {
     p = juce::jlimit (0.0, 1.0, p);
     return kind == Kind::Speed ? (float) (0.25 * std::pow (16.0, p))     // speed: logarithmic, x1 in the middle
-                               : (float) (-60.0 + 60.0 * p);             // level: linear in dB
+                               : (float) levelDbFromPosition (p);        // level: -6 dB per halving
 }
 
 double ModParam::toNorm (float units) const noexcept
 {
     return kind == Kind::Speed ? std::log ((double) units / 0.25) / std::log (16.0)
-                               : ((double) units + 60.0) / 60.0;
+                               : levelPositionFromDb ((double) units);
+}
+
+double ModParam::levelDbFromPosition (double p) noexcept
+{
+    return p <= 0.0 ? -60.0 : juce::jlimit (-60.0, 0.0, kDbPerHalving * std::log2 (p));
+}
+
+double ModParam::levelPositionFromDb (double db) noexcept
+{
+    return db <= -60.0 ? 0.0 : juce::jmin (1.0, std::pow (2.0, db / kDbPerHalving));
 }
 
 float ModParam::toAudio (float units) const noexcept
@@ -50,7 +60,9 @@ void ModParam::setEnvelope (const mod::Envelope& e)
     for (int i = 0; i <= mod::kTableSize; ++i)
         t.v[(size_t) i] = fromNorm ((double) envelope.valueAt ((float) i / (float) mod::kTableSize));
 
+    uiTable = t;
     table.publish();
+    revision.fetch_add (1, std::memory_order_relaxed);
 }
 
 void LayerParams::saveTo (juce::XmlElement& layer) const
@@ -73,6 +85,7 @@ void LayerParams::saveTo (juce::XmlElement& layer) const
 
     put ("Speed", speed);
     put ("Level", level);
+    layer.getChildByName ("Level")->setAttribute ("taper", 1);   // point heights use the -6 dB per halving scale
 }
 
 void LayerParams::loadFrom (const juce::XmlElement& layer)
@@ -90,6 +103,11 @@ void LayerParams::loadFrom (const juce::XmlElement& layer)
         for (auto* pt : m->getChildIterator())
             if (pt->hasTagName ("P") && e.count < mod::kMaxPoints)
                 e.pts[(size_t) e.count++] = { (float) pt->getDoubleAttribute ("x"), (float) pt->getDoubleAttribute ("y") };
+
+        // Projects saved before the taper stored level heights as "linear in dB": keep each point's loudness.
+        if (p.getKind() == ModParam::Kind::Level && ! m->hasAttribute ("taper"))
+            for (int i = 0; i < e.count; ++i)
+                e.pts[(size_t) i].y = (float) p.toNorm ((float) (-60.0 + 60.0 * juce::jlimit (0.0f, 1.0f, e.pts[(size_t) i].y)));
 
         e.normalize();
         p.setEnvelope (e);

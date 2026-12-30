@@ -111,9 +111,11 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
         pages[(size_t) i] = std::make_unique<LayerPage> (processor, i);
         pages[(size_t) i]->onSelectedSampleChanged = [this] (int layer, std::shared_ptr<const SampleData> s) { timeline.setSample (layer, std::move (s)); };
         pages[(size_t) i]->onStatusChanged = [this] { repaint (statusArea); };
+        pages[(size_t) i]->onModulationChanged = [this] (int layer) { timeline.modulationChanged (layer); };
         addChildComponent (*pages[(size_t) i]);
 
         timeline.setLayerStyle (i, layercfg::kNames[i], theme::layerColour (i));
+        timeline.setModulationSource (i, processor.getLayer (i));
         timeline.setSample (i, processor.getLibrary (i).getSample (processor.getLibrary (i).getSelected()));
     }
 

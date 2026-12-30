@@ -43,7 +43,7 @@ void TimelineView::setSample (int layer, std::shared_ptr<const SampleData> newSa
         l.delayMs = d;
 
     if (regionChanged)
-        rebuildPath (l);
+        l.columnsStale = true;
 
     repaint();
 }
@@ -57,6 +57,22 @@ void TimelineView::setActiveLayer (int layer)
     }
 }
 
+void TimelineView::setModulationSource (int layer, const LayerParams& p)
+{
+    layers[(size_t) layer].params = &p;
+    layers[(size_t) layer].columnsStale = true;
+    repaint();
+}
+
+void TimelineView::modulationChanged (int layer)
+{
+    const auto& l = layers[(size_t) layer];
+
+    if (l.sample != nullptr && l.params != nullptr
+        && (l.params->speed.getRevision() != l.speedRevision || l.params->level.getRevision() != l.levelRevision))
+        repaint (waveArea.getSmallestIntegerContainer());
+}
+
 void TimelineView::setScaleMs (int ms)
 {
     ms = juce::jlimit (1, 100000, ms);
@@ -65,7 +81,7 @@ void TimelineView::setScaleMs (int ms)
     {
         scaleMs = ms;
         for (auto& l : layers)
-            rebuildPath (l);
+            l.columnsStale = true;
         repaint();
     }
 }
@@ -86,18 +102,40 @@ void TimelineView::resized()
     waveArea = b;
 
     for (auto& l : layers)
-        rebuildPath (l);
+        l.columnsStale = true;
 }
 
-void TimelineView::rebuildPath (LayerView& l)
+void TimelineView::updateOutline (LayerView& l)
 {
+    const auto speedRev = l.params != nullptr ? l.params->speed.getRevision() : 0u;
+    const auto levelRev = l.params != nullptr ? l.params->level.getRevision() : 0u;
+    const bool columnsStale = l.columnsStale || speedRev != l.speedRevision;
+
+    if (! columnsStale && levelRev == l.levelRevision)
+        return;
+
     perf::ScopedTimer timer (perfMon, perf::Id::TimelinePath);
 
+    l.columnsStale = false;
+    l.speedRevision = speedRev;
+    l.levelRevision = levelRev;
     l.path.clear();
 
-    if (l.sample != nullptr)
-        waveform::buildTimelineOutline (*l.sample, l.regionStart, l.regionEnd, (double) scaleMs, waveArea,
-                                        l.path, columnTop, columnBottom);
+    if (l.sample == nullptr)
+        return;
+
+    const auto* p = l.params;
+
+    if (columnsStale)
+        waveform::buildTimelineColumns (*l.sample, l.regionStart, l.regionEnd, (double) scaleMs, (double) waveArea.getWidth(),
+                                        p != nullptr ? (double) p->speed.getAudioValue() : 1.0,
+                                        p != nullptr && p->speed.isEnvelopeMode() ? &p->speed.getUiTable() : nullptr,
+                                        l.columns);
+
+    waveform::buildModulatedOutline (l.columns,
+                                     p != nullptr ? p->level.getAudioValue() : 1.0f,
+                                     p != nullptr && p->level.isEnvelopeMode() ? &p->level.getUiTable() : nullptr,
+                                     waveArea, l.path, columnTop, columnBottom);
 }
 
 float TimelineView::thumbX (const LayerView& l) const noexcept
@@ -116,6 +154,9 @@ void TimelineView::paint (juce::Graphics& g)
     perf::ScopedTimer timer (perfMon, perf::Id::TimelinePaint);
 
     const auto clip = g.getClipBounds().toFloat();
+
+    for (auto& l : layers)
+        updateOutline (l);
 
     if (clip.intersects (rulerArea))
     {

@@ -19,6 +19,7 @@ public:
     // Tell the editor what changed so it can update the shared timeline and the status line.
     std::function<void (int layer, std::shared_ptr<const SampleData>)> onSelectedSampleChanged;
     std::function<void()> onStatusChanged;
+    std::function<void (int layer)> onModulationChanged;    // SPEED or LEVEL changed
 
     SampleLibrary& getLibrary() noexcept        { return library; }
     const juce::String& getStatusText() const noexcept { return statusText; }

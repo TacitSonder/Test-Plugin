@@ -275,6 +275,31 @@ int main()
         }
     }
 
+    if (loadOne (lib, file48))                       // timeline with SPEED / LEVEL applied
+    {
+        const auto sample = lib.getSample (0);
+        waveform::TimelineColumns cols; juce::Path path; std::vector<float> a, b;
+        const juce::Rectangle<float> area (0.0f, 0.0f, 1200.0f, 200.0f);
+        mod::EnvTable speedEnv, levelEnv;
+        for (int i = 0; i <= mod::kTableSize; ++i)
+        {
+            speedEnv.v[(size_t) i] = 0.25f + 3.75f * (float) i / (float) mod::kTableSize;
+            levelEnv.v[(size_t) i] = 1.0f - (float) i / (float) mod::kTableSize;
+        }
+        for (int scale : { 1000, 5000 })
+        {
+            const juce::String at = ", " + juce::String (scale) + " ms";
+            auto knob = measure (9, 200, [] {}, [&] { waveform::buildTimelineColumns (*sample, 0, sample->numFrames, scale, 1200.0, 2.4, nullptr, cols); });
+            addAbsRow ("ui: timeline columns, speed knob x2.4" + at, knob, 3000.0, "runs on a SPEED change");
+            auto env = measure (9, 200, [] {}, [&] { waveform::buildTimelineColumns (*sample, 0, sample->numFrames, scale, 1200.0, 1.0, &speedEnv, cols); });
+            addAbsRow ("ui: timeline columns, speed envelope" + at, env, 3000.0, "runs on a SPEED envelope edit");
+            auto gain = measure (9, 500, [] {}, [&] { waveform::buildModulatedOutline (cols, 0.5f, nullptr, area, path, a, b); });
+            addAbsRow ("ui: timeline rescale, level knob" + at, gain, 500.0, "a LEVEL change: no audio access");
+            auto lev = measure (9, 500, [] {}, [&] { waveform::buildModulatedOutline (cols, 1.0f, &levelEnv, area, path, a, b); });
+            addAbsRow ("ui: timeline rescale, level envelope" + at, lev, 500.0);
+        }
+    }
+
     {   // undo history: record + undo + redo with 8 files loaded
         lib.clear();
         lib.clearHistory();

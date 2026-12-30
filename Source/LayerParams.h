@@ -16,8 +16,15 @@ public:
 
     Kind getKind() const noexcept         { return kind; }
     // The knob and the envelope axis work in "units": speed as a ratio (x0.25 .. x4, logarithmic) and
-    // level in dB (-60 .. 0, linear in dB; the bottom of the range is silence). The audio thread only
+    // level in dB (-60 .. 0, the bottom of the range is silence). Level positions (knob travel and
+    // envelope height, 0..1) follow an amplitude taper: every halving of the position is -6 dB
+    // (100 % = 0 dB, 50 % = -6 dB, 25 % = -12 dB, 12.5 % = -18 dB). The audio thread only
     // ever sees the converted value: the speed ratio or a linear gain.
+    // Set to 6.0206 for "gain = position" exactly.
+    static constexpr double kDbPerHalving = 6.0;
+    static double levelDbFromPosition (double p) noexcept;      // 0..1 -> -60..0 dB
+    static double levelPositionFromDb (double db) noexcept;     // inverse
+
     float getMin() const noexcept         { return kind == Kind::Speed ? 0.25f : -60.0f; }
     float getMax() const noexcept         { return kind == Kind::Speed ? 4.0f : 0.0f; }
     float getDefault() const noexcept     { return kind == Kind::Speed ? 1.0f : 0.0f; }
@@ -32,11 +39,22 @@ public:
     void setKnob (float units) noexcept
     {
         units = juce::jlimit (getMin(), getMax(), units);
-        knob.store (units, std::memory_order_relaxed);
+        if (knob.exchange (units, std::memory_order_relaxed) != units)
+            revision.fetch_add (1, std::memory_order_relaxed);
         audioValue.store (toAudio (units), std::memory_order_relaxed);
     }
     bool isEnvelopeMode() const noexcept  { return envelopeMode.load (std::memory_order_relaxed); }
-    void setEnvelopeMode (bool b) noexcept { envelopeMode.store (b, std::memory_order_relaxed); }
+    void setEnvelopeMode (bool b) noexcept
+    {
+        if (envelopeMode.exchange (b, std::memory_order_relaxed) != b)
+            revision.fetch_add (1, std::memory_order_relaxed);
+    }
+
+    // Changes whenever the knob, the mode or the envelope changes. Lets the UI rebuild only what is stale.
+    juce::uint32 getRevision() const noexcept { return revision.load (std::memory_order_relaxed); }
+
+    // Message thread only: a copy of the table the engine plays, for drawing.
+    const mod::EnvTable& getUiTable() const noexcept { return uiTable; }
 
     // envelope: edited on the message thread; rebuilds the table and publishes it lock-free
     mod::Envelope getDefaultEnvelope() const;               // flat at x1 (speed) / gate (level)
@@ -51,6 +69,8 @@ private:
     perf::Monitor& perfMon;
     std::atomic<float> knob { 1.0f }, audioValue { 1.0f };
     std::atomic<bool> envelopeMode { false };
+    std::atomic<juce::uint32> revision { 0 };
+    mod::EnvTable uiTable;                              // message thread
     mutable juce::CriticalSection lock;                 // message-thread side only (never taken by the audio thread)
     mod::Envelope envelope;
     mod::TripleBuffer<mod::EnvTable> table;

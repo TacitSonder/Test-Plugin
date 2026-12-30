@@ -3,8 +3,10 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "LayerConfig.h"
+#include "LayerParams.h"
 #include "PerfMonitor.h"
 #include "SampleData.h"
+#include "WaveformGeometry.h"
 
 #include <array>
 #include <functional>
@@ -16,8 +18,12 @@
 // x = 0 is the trigger moment; the width spans `scaleMs`. Dragging a layer's handle delays that
 // layer (its waveform slides along the ruler). This panel stays put when the tab changes.
 //
-// Efficiency: an outline is rebuilt only when that layer's file, region, the scale or the size
-// changes. Dragging a handle only repaints the waveform + handle strip (the outline is translated)
+// The waveforms show each layer's SPEED (length) and LEVEL (height), knob or envelope.
+//
+// Efficiency: there is no timer. A change only marks the outline stale and asks for a repaint;
+// the rebuild happens in paint(), so any number of changes between two frames costs one rebuild.
+// The audio is read again only when the file, region, scale, size or SPEED changes; a LEVEL
+// change just rescales the cached columns. Dragging a handle only repaints the waveform + handle strip (the outline is translated)
 // and writes one atomic per step.
 class TimelineView : public juce::Component
 {
@@ -30,6 +36,8 @@ public:
     void setLayerStyle (int layer, const juce::String& name, juce::Colour colour);
     void setSample (int layer, std::shared_ptr<const SampleData> newSample);   // also re-reads region + delay
     void setActiveLayer (int layer);                                           // drawn on top
+    void setModulationSource (int layer, const LayerParams&);                  // must outlive this view
+    void modulationChanged (int layer);                                        // SPEED or LEVEL was edited
     void setScaleMs (int ms);
 
     // Height this panel needs for its rows (ruler + minimum waveform + one handle row per layer).
@@ -53,9 +61,14 @@ private:
         juce::Path path;
         int regionStart = 0, regionEnd = 0;
         float delayMs = 0.0f;
+
+        const LayerParams* params = nullptr;
+        waveform::TimelineColumns columns;
+        bool columnsStale = true;
+        juce::uint32 speedRevision = 0, levelRevision = 0;   // what columns / path were built from
     };
 
-    void rebuildPath (LayerView&);
+    void updateOutline (LayerView&);                // rebuilds only what is stale
     void dragTo (float mouseX);
     int rowAt (juce::Point<float> p) const noexcept;
     float msToX (double ms) const noexcept { return waveArea.getX() + (float) (ms / (double) scaleMs) * waveArea.getWidth(); }
