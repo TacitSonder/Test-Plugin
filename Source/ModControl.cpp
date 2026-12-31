@@ -39,9 +39,13 @@ ModControl::ModControl (const juce::String& t, ModParam& p, perf::Monitor& pm) :
     knob.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     const bool isLevel = param.getKind() == ModParam::Kind::Level;
     const double lowest = (double) param.getMin();
-    knob.textFromValueFunction = [isLevel, lowest] (double v)               // level in dB, "-inf" at the bottom
+    knob.textFromValueFunction = [this, isLevel, lowest] (double v)         // level in dB, "-inf" at the bottom
     {
-        return isLevel ? (v <= lowest + 1.0e-3 ? juce::String ("-inf") : juce::String (v, 1) + " dB") : juce::String (v, 2);
+        if (! isLevel)
+            return juce::String (v, 2);
+
+        const double db = (double) param.getKnob();                         // may be above the knob's travel
+        return db <= lowest + 1.0e-3 ? juce::String ("-inf") : (db > 0.0 ? "+" : "") + juce::String (db, 1) + " dB";
     };
 
     if (param.getKind() == ModParam::Kind::Speed)            // logarithmic: x1 in the middle, x0.5 and x2 equally far from it
@@ -59,9 +63,29 @@ ModControl::ModControl (const juce::String& t, ModParam& p, perf::Monitor& pm) :
         knob.setNormalisableRange (range);
     }
 
-    knob.setDoubleClickReturnValue (true, (double) param.getDefault());
-    knob.onValueChange = [this] { param.setKnob ((float) knob.getValue()); changed(); };
+    knob.onValueChange = [this] { param.setKnob ((float) knob.getValue()); updateRangeArc(); changed(); };
+    knob.onReset = [this] { setTypedValue (juce::String (param.getDefault())); };   // also clears a boost
+    knob.onType = [this] { typeValue(); };
     addAndMakeVisible (knob);
+
+    rangeBar.setSliderStyle (juce::Slider::LinearBar);
+    rangeBar.setRange (0.0, (double) ModParam::kMaxRandomRange, 0.1);
+    rangeBar.setSkewFactorFromMidPoint (4.0);               // fine control for small ranges
+    rangeBar.setDoubleClickReturnValue (true, 0.0);
+    rangeBar.textFromValueFunction = [isLevel] (double v)
+    {
+        return v <= 0.0 ? juce::String ("RND off")
+                        : "RND " + juce::String::charToString ((juce::juce_wchar) 0x00b1) + juce::String (v, 1) + (isLevel ? " dB" : " st");
+    };
+    rangeBar.setTooltip ("Random range on each play: drag sideways, double-click for off");
+    rangeBar.onValueChange = [this] { param.setRandomRange ((float) rangeBar.getValue()); updateRangeArc(); };
+    addAndMakeVisible (rangeBar);
+
+    entry.setJustificationType (juce::Justification::centred);
+    entry.setColour (juce::Label::backgroundColourId, theme::background);
+    entry.onTextChange = [this] { setTypedValue (entry.getText()); };
+    entry.onEditorHide = [this] { entry.setVisible (false); };
+    addChildComponent (entry);
 
     editor.onChanged = [this] (const mod::Envelope& e) { param.setEnvelope (e); changed(); };
     editor.defaultEnvelope = [this] { return param.getDefaultEnvelope(); };
@@ -83,6 +107,9 @@ ModControl::ModControl (const juce::String& t, ModParam& p, perf::Monitor& pm) :
 void ModControl::refresh()
 {
     knob.setValue ((double) param.getKnob(), juce::dontSendNotification);
+    rangeBar.setValue ((double) param.getRandomRange(), juce::dontSendNotification);
+    rangeBar.updateText();
+    updateRangeArc();
     editor.setEnvelope (param.getEnvelope());
     modeSwitch.setEnvelopeMode (param.isEnvelopeMode());
     applyMode (param.isEnvelopeMode());
@@ -92,9 +119,63 @@ void ModControl::refresh()
 void ModControl::setAccent (juce::Colour c)
 {
     knob.setColour (juce::Slider::rotarySliderFillColourId, c);
+    rangeBar.setColour (juce::Slider::trackColourId, c.withAlpha (0.35f));
     editor.setAccent (c);
     modeSwitch.setAccent (c);
     knob.repaint();
+}
+
+void ModControl::setRandomActive (bool active)
+{
+    knob.getProperties().set ("rndOn", active);
+    rangeBar.setAlpha (active ? 1.0f : 0.5f);
+    knob.repaint();
+}
+
+// Where the random range reaches, as knob positions (drawn by the look-and-feel).
+void ModControl::updateRangeArc()
+{
+    const double r = (double) param.getRandomRange(), value = (double) param.getKnob();
+    double lo = 0.0, hi = 0.0;
+
+    if (r > 0.0)
+    {
+        const bool speed = param.getKind() == ModParam::Kind::Speed;
+        const double a = speed ? value * std::pow (2.0, -r / 12.0) : value - r;
+        const double b = speed ? value * std::pow (2.0, r / 12.0) : value + r;
+        lo = juce::jlimit (0.0, 1.0, param.toNorm ((float) a));
+        hi = juce::jlimit (0.0, 1.0, param.toNorm ((float) b));
+    }
+
+    knob.getProperties().set ("rndLo", lo);
+    knob.getProperties().set ("rndHi", hi);
+    knob.repaint();
+}
+
+void ModControl::typeValue()
+{
+    const float v = param.getKnob();
+    const auto box = knob.getBounds().withSizeKeepingCentre (juce::jmin (70, knob.getWidth()), 22);
+    entry.setBounds (box);
+    entry.setText (juce::String (v, 2), juce::dontSendNotification);
+    entry.setVisible (true);
+    entry.showEditor();
+}
+
+void ModControl::setTypedValue (const juce::String& text)
+{
+    const auto t = text.trim().toLowerCase();
+
+    if (t.startsWith ("-inf"))
+        param.setKnob (param.getMin());
+    else if (t.containsAnyOf ("0123456789"))
+        param.setKnob ((float) t.replaceCharacter (',', '.').trimCharactersAtStart ("x+").getDoubleValue());
+    else
+        return;
+
+    knob.setValue ((double) param.getKnob(), juce::dontSendNotification);   // clamps a boost to the top
+    updateRangeArc();
+    changed();
 }
 
 void ModControl::applyMode (bool envelopeMode)
@@ -113,8 +194,10 @@ void ModControl::paint (juce::Graphics& g)
 void ModControl::resized()
 {
     auto r = getLocalBounds().reduced (4, 0);
-    titleArea = r.removeFromTop (20);
-    modeSwitch.setBounds (r.removeFromBottom (22));
+    titleArea = r.removeFromTop (16);
+    modeSwitch.setBounds (r.removeFromBottom (20));
+    rangeBar.setBounds (r.removeFromBottom (18).reduced (2, 1));
+    r.removeFromBottom (2);
     knob.setBounds (r);
     editor.setBounds (r);
 }

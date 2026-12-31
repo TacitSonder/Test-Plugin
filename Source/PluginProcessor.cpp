@@ -23,6 +23,8 @@ void SamplerProcessor::prepareToPlay (double rate, int)
     sequencer.reset();
     perfMonitor.prepare (sampleRate);
 
+    applyPlayOptions();
+
     for (auto& l : layers)
         l->engine.prepare (sampleRate);
 }
@@ -47,6 +49,8 @@ void SamplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     if (sequencer.process (midi, buffer.getNumSamples(), settings, mainEvents, tailEvents))
         perfMonitor.record (perf::Id::TriggerLatency, perf::Monitor::now() - pressTicks.load (std::memory_order_relaxed));
 
+    applyPlayOptions();
+
     // The first cell clears the buffer, every other cell adds its sound on top.
     int voices = 0;
 
@@ -58,6 +62,32 @@ void SamplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     }
 
     perfMonitor.recordAudioBlock (perf::Monitor::now() - start, buffer.getNumSamples(), voices);
+}
+
+juce::uint32 SamplerProcessor::getAudibleMask() const noexcept
+{
+    juce::uint32 muted = 0, soloed = 0;
+
+    for (int i = 0; i < layercfg::kCount; ++i)
+    {
+        const auto& p = layers[(size_t) i]->params;
+        const auto t = (size_t) layercfg::tabOf (i);
+
+        if (p.mute.load (std::memory_order_relaxed) || tabMute[t].load (std::memory_order_relaxed))  muted |= 1u << i;
+        if (p.solo.load (std::memory_order_relaxed) || tabSolo[t].load (std::memory_order_relaxed))  soloed |= 1u << i;
+    }
+
+    const juce::uint32 all = (1u << layercfg::kCount) - 1u;
+    return (soloed != 0 ? soloed : all) & ~muted;
+}
+
+void SamplerProcessor::applyPlayOptions() noexcept
+{
+    const bool samples = randomSample.load (std::memory_order_relaxed), mods = randomMod.load (std::memory_order_relaxed);
+    const auto mask = getAudibleMask();
+
+    for (int i = 0; i < layercfg::kCount; ++i)
+        layers[(size_t) i]->engine.setPlayOptions (samples, mods, (mask & (1u << i)) != 0);
 }
 
 void SamplerProcessor::pressPlay() noexcept
@@ -90,6 +120,14 @@ void SamplerProcessor::getStateInformation (juce::MemoryBlock& destData)
     xml.setAttribute ("burst", burst.load());
     xml.setAttribute ("burstMs", burstMs.load());
     xml.setAttribute ("tailOnRelease", tailOnRelease.load());
+    xml.setAttribute ("randomSample", randomSample.load());
+    xml.setAttribute ("randomMod", randomMod.load());
+
+    for (int t = 0; t < layercfg::kTabs; ++t)
+    {
+        xml.setAttribute ("mute" + juce::String (t), isTabMuted (t));
+        xml.setAttribute ("solo" + juce::String (t), isTabSoloed (t));
+    }
     xml.setAttribute ("width", editorWidth.load());
     xml.setAttribute ("height", editorHeight.load());
     xml.setAttribute ("scale", scaleMs.load());
@@ -137,7 +175,14 @@ void SamplerProcessor::setStateInformation (const void* data, int sizeInBytes)
     setBurst (xml->getBoolAttribute ("burst", false));
     setBurstMs (xml->getIntAttribute ("burstMs", 100));
     setTailOnRelease (xml->getBoolAttribute ("tailOnRelease", false));
-    sendChangeMessage();
+    setRandomSample (xml->getBoolAttribute ("randomSample", false));
+    setRandomMod (xml->getBoolAttribute ("randomMod", false));
+
+    for (int t = 0; t < layercfg::kTabs; ++t)
+    {
+        setTabMuted (t, xml->getBoolAttribute ("mute" + juce::String (t), false));
+        setTabSoloed (t, xml->getBoolAttribute ("solo" + juce::String (t), false));
+    }
 
     std::vector<LayerRestore> restore (layers.size());
 
@@ -187,6 +232,8 @@ void SamplerProcessor::restoreOnMessageThread (const std::vector<LayerRestore>& 
         if (restore[i].xml != nullptr)
             layers[i]->params.loadFrom (*restore[i].xml);
     }
+
+    sendChangeMessage();                    // the editor re-reads toggles and mute / solo
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

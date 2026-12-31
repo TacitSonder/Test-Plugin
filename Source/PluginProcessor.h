@@ -45,6 +45,17 @@ public:
     void releasePlay() noexcept       { sequencer.release(); }        // ... and up
     void triggerFromGui() noexcept    { pressPlay(); releasePlay(); } // a click
 
+    bool isRandomSample() const noexcept       { return randomSample.load(); }
+    void setRandomSample (bool b) noexcept     { randomSample.store (b); }
+    bool isRandomMod() const noexcept          { return randomMod.load(); }        // level and speed
+    void setRandomMod (bool b) noexcept        { randomMod.store (b); }
+    bool isTabMuted (int t) const noexcept     { return tabMute[(size_t) t].load(); }
+    bool isTabSoloed (int t) const noexcept    { return tabSolo[(size_t) t].load(); }
+    void setTabMuted (int t, bool b) noexcept  { tabMute[(size_t) t].store (b); }
+    void setTabSoloed (int t, bool b) noexcept { tabSolo[(size_t) t].store (b); }
+    // Bit i = cell i is heard. Mute wins; if anything is soloed only soloed cells / tabs play.
+    juce::uint32 getAudibleMask() const noexcept;
+
     static constexpr int kMinBurstMs = 20, kMaxBurstMs = 250;
     bool isBurst() const noexcept              { return burst.load(); }
     void setBurst (bool b) noexcept            { burst.store (b); }
@@ -83,6 +94,9 @@ private:
     TriggerSequencer sequencer;
     TriggerList mainEvents, tailEvents;                       // audio thread
     std::atomic<bool> burst { false }, tailOnRelease { false };
+    std::atomic<bool> randomSample { false }, randomMod { false };
+    std::array<std::atomic<bool>, (size_t) layercfg::kTabs> tabMute {}, tabSolo {};
+    void applyPlayOptions() noexcept;                         // hands toggles and mute / solo to the engines
     std::atomic<int> burstMs { 100 };
     std::atomic<juce::int64> pressTicks { 0 };
     double sampleRate = 44100.0;                              // audio thread / prepare

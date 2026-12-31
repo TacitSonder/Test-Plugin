@@ -330,6 +330,24 @@ int main()
                                     "audio: 16 cells x 32 voices, speed + level envelope" };
             addAbsRow (names[mode], t, blockUs, "512-sample block at 48 kHz");
         }
+        {                                               // all voices silent: mute / solo
+            for (auto& c : cells) { c->eng.setPlayOptions (false, false, false); c->eng.prepare (kSampleRate); }
+            auto t = measure (7, 30, [&] { for (auto& c : cells) c->eng.prepare (kSampleRate); run16 (all); }, [&] { run16 (none); });
+            addAbsRow ("audio: 16 cells x 32 voices, all muted", t, blockUs, "no mixing");
+        }
+        {                                               // a burst tick with everything randomised
+            for (auto& c : cells)
+            {
+                c->lp.level.setRandomRange (6.0f); c->lp.speed.setRandomRange (12.0f);
+                c->eng.setPlayOptions (true, true, true);
+            }
+            TriggerList one; one.add (0, 100);
+            auto t = measure (7, 30, [&] { for (auto& c : cells) c->eng.prepare (kSampleRate); }, [&] { run16 (one); });
+            addAbsRow ("audio: 16 cells, randomised retrigger", t, blockUs, "a new shot every block, voices stacking");
+            auto full = measure (7, 30, [&] { for (auto& c : cells) c->eng.prepare (kSampleRate); run16 (all); }, [&] { run16 (none); });
+            addAbsRow ("audio: 16 cells x 32 voices, randomised", full, blockUs, "interpolating path");
+            for (auto& c : cells) c->eng.setPlayOptions (false, false, true);
+        }
         for (auto& c : cells) c->eng.prepare (kSampleRate);
         auto idle16 = measure (9, 2000, [] {}, [&] { run16 (none); });
         addAbsRow ("audio: 16 cells, idle", idle16, 100.0, "no voices playing");

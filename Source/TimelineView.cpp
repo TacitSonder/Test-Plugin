@@ -54,6 +54,16 @@ void TimelineView::setActiveTab (int tab)
     }
 }
 
+void TimelineView::setAudibleMask (juce::uint32 mask)
+{
+    if (mask != audibleMask)
+    {
+        audibleMask = mask;
+        ghostsStale = true;
+        repaint();
+    }
+}
+
 void TimelineView::setTailOnRelease (bool b)
 {
     if (b != tailOnRelease)
@@ -167,7 +177,7 @@ void TimelineView::renderGhosts (float pixelScale)
     {
         const auto& l = layers[(size_t) i];
 
-        if (layercfg::tabOf (i) != activeTab && ! l.path.isEmpty())
+        if (layercfg::tabOf (i) != activeTab && ! l.path.isEmpty() && (audibleMask & (1u << i)) != 0)
         {
             g.setColour (l.colour.withAlpha (0.2f));
             g.fillPath (l.path, juce::AffineTransform::translation (msToX ((double) l.delayMs) - waveArea.getX(), 0.0f));
@@ -252,7 +262,7 @@ void TimelineView::paint (juce::Graphics& g)
         };
 
         for (int c = layercfg::kCellsPerTab - 1; c >= 0; --c)  // open tab: cell 1 on top
-            drawWave (layers[(size_t) (first + c)], 0.75f);
+            drawWave (layers[(size_t) (first + c)], (audibleMask & (1u << (first + c))) != 0 ? 0.75f : 0.15f);
 
         g.setColour (juce::Colours::white.withAlpha (0.9f));              // trigger moment (t = 0)
         g.fillRect (waveArea.getX(), waveArea.getY(), 1.5f, waveArea.getHeight());

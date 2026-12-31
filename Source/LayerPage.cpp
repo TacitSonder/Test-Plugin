@@ -35,6 +35,20 @@ LayerPage::LayerPage (SamplerProcessor& p, int layerIndex)
     clearButton.onClick = [this] { library.clear(); };
     addAndMakeVisible (clearButton);
 
+    for (auto* b : { &muteButton, &soloButton })
+    {
+        b->setClickingTogglesState (true);
+        addAndMakeVisible (b);
+    }
+    muteButton.setColour (juce::TextButton::buttonOnColourId, theme::danger.darker (0.3f));
+    soloButton.setColour (juce::TextButton::buttonOnColourId, theme::warning.darker (0.5f));
+    muteButton.setTooltip ("Mute this cell");
+    soloButton.setTooltip ("Solo this cell");
+    muteButton.setComponentID ("mute");
+    soloButton.setComponentID ("solo");
+    muteButton.onClick = [this] { processor.getLayer (index).mute.store (muteButton.getToggleState()); if (onMuteSoloChanged) onMuteSoloChanged(); };
+    soloButton.onClick = [this] { processor.getLayer (index).solo.store (soloButton.getToggleState()); if (onMuteSoloChanged) onMuteSoloChanged(); };
+
     addAndMakeVisible (waveform);
 
     selection.onCommit = [this] (int start, int end) { library.setRegion (library.getSelected(), start, end); };
@@ -46,6 +60,7 @@ LayerPage::LayerPage (SamplerProcessor& p, int layerIndex)
 
     processor.getLayer (index).addChangeListener (this);
     library.addListener (this);
+    changeListenerCallback (nullptr);
     refreshFromLibrary();
 }
 
@@ -68,9 +83,13 @@ void LayerPage::resized()
     const int w = r.getWidth();
     const int gap = 4;
     const int barH = juce::jlimit (22, 30, r.getHeight() / 7);
-    const int buttonW = juce::jlimit (42, 64, w / 10);
+    const int buttonW = juce::jlimit (38, 60, w / 11);
 
     auto bar = r.removeFromTop (barH);
+    soloButton.setBounds (bar.removeFromRight (24));
+    bar.removeFromRight (2);
+    muteButton.setBounds (bar.removeFromRight (24));
+    bar.removeFromRight (gap);
     clearButton.setBounds (bar.removeFromRight (buttonW));
     bar.removeFromRight (gap);
     redoButton.setBounds (bar.removeFromRight (buttonW));
@@ -95,6 +114,8 @@ void LayerPage::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     speedControl.refresh();
     levelControl.refresh();
+    muteButton.setToggleState (processor.getLayer (index).mute.load(), juce::dontSendNotification);
+    soloButton.setToggleState (processor.getLayer (index).solo.load(), juce::dontSendNotification);
 }
 
 void LayerPage::sampleLibraryChanged()

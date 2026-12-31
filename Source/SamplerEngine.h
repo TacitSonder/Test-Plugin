@@ -52,6 +52,14 @@ public:
         triggerCount.fetch_add (1, std::memory_order_release);
     }
 
+    // Audio thread, before process(). Random choices are made once per voice, when it starts.
+    void setPlayOptions (bool pickRandomSample, bool randomiseLevelAndSpeed, bool isAudible) noexcept
+    {
+        randomSample = pickRandomSample;
+        randomMod = randomiseLevelAndSpeed;
+        audible = isAudible;                    // false: voices keep running silently (mute / solo)
+    }
+
     int getNumActiveVoices() const noexcept { return activeVoices; }
 
 private:
@@ -87,6 +95,7 @@ private:
     void startVoice (int velocity, float* left, float* right, int offset, int room) noexcept;
     void fadeOutStolen (const Voice&, float* left, float* right, int offset, int room) noexcept;
     void stopVoice (Voice&) noexcept;
+    const SampleData* chooseSample() noexcept;
     void dropStaleVoices() noexcept;
     void renderSegment (float* left, float* right, int numSamples, int offsetInBlock) noexcept;
     void renderVoice (Voice&, float* left, float* right, int numSamples) noexcept;
@@ -104,5 +113,9 @@ private:
     std::atomic<juce::uint32> triggerCount { 0 };
     std::atomic<juce::int64> triggerTicks { 0 };
     juce::uint32 lastTriggerCount = 0;
+    bool randomSample = false, randomMod = false, audible = true;
+    float mutePrev = 1.0f, muteStart = 1.0f, muteSlope = 0.0f;     // mute / solo gain, ramped over one block
+    juce::Random random;
+    const SampleData* lastRandom = nullptr;      // only compared, never read
     TriggerList scratch;                        // used by the MidiBuffer overload
 };

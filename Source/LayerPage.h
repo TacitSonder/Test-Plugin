@@ -20,6 +20,8 @@ public:
     std::function<void (int layer, std::shared_ptr<const SampleData>)> onSelectedSampleChanged;
     std::function<void()> onStatusChanged;
     std::function<void (int layer)> onModulationChanged;    // SPEED or LEVEL changed
+    std::function<void()> onMuteSoloChanged;
+    void setRandomActive (bool b)               { speedControl.setRandomActive (b); levelControl.setRandomActive (b); }
 
     SampleLibrary& getLibrary() noexcept        { return library; }
     const juce::String& getStatusText() const noexcept { return statusText; }
@@ -41,7 +43,7 @@ private:
     const int index;
 
     juce::ComboBox fileBox;
-    juce::TextButton undoButton { "Undo" }, redoButton { "Redo" }, clearButton { "Clear" };
+    juce::TextButton undoButton { "Undo" }, redoButton { "Redo" }, clearButton { "Clear" }, muteButton { "M" }, soloButton { "S" };
     WaveformView waveform;
     SelectionOverlay selection;
     ModControl speedControl, levelControl;

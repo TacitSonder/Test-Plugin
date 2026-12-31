@@ -28,6 +28,14 @@ public:
     float getMin() const noexcept         { return kind == Kind::Speed ? 0.25f : -60.0f; }
     float getMax() const noexcept         { return kind == Kind::Speed ? 4.0f : 0.0f; }
     float getDefault() const noexcept     { return kind == Kind::Speed ? 1.0f : 0.0f; }
+    // The knob travels getMin() .. getMax(); a typed LEVEL may go higher (a boost).
+    float getKnobMax() const noexcept     { return kind == Kind::Speed ? 4.0f : kMaxBoostDb; }
+    static constexpr float kMaxBoostDb = 24.0f;
+
+    // Randomisation on each play: +/- this much (level in dB, speed in semitones). 0 = none.
+    static constexpr float kMaxRandomRange = 24.0f;
+    float getRandomRange() const noexcept      { return randomRange.load (std::memory_order_relaxed); }
+    void setRandomRange (float r) noexcept     { randomRange.store (juce::jlimit (0.0f, kMaxRandomRange, r), std::memory_order_relaxed); }
     float unitsFromNorm (double p) const noexcept;                                          // envelope height 0..1 -> units
     double toNorm (float units) const noexcept;
     float toAudio (float units) const noexcept;                                             // units -> speed ratio / linear gain
@@ -38,7 +46,7 @@ public:
     float getAudioValue() const noexcept  { return audioValue.load (std::memory_order_relaxed); }          // what the engine uses
     void setKnob (float units) noexcept
     {
-        units = juce::jlimit (getMin(), getMax(), units);
+        units = juce::jlimit (getMin(), getKnobMax(), units);
         if (knob.exchange (units, std::memory_order_relaxed) != units)
             revision.fetch_add (1, std::memory_order_relaxed);
         audioValue.store (toAudio (units), std::memory_order_relaxed);
@@ -69,6 +77,7 @@ private:
     perf::Monitor& perfMon;
     std::atomic<float> knob { 1.0f }, audioValue { 1.0f };
     std::atomic<bool> envelopeMode { false };
+    std::atomic<float> randomRange { 0.0f };
     std::atomic<juce::uint32> revision { 0 };
     mod::EnvTable uiTable;                              // message thread
     mutable juce::CriticalSection lock;                 // message-thread side only (never taken by the audio thread)
@@ -84,6 +93,7 @@ public:
     explicit LayerParams (perf::Monitor& pm) : speed (ModParam::Kind::Speed, pm), level (ModParam::Kind::Level, pm) {}
 
     ModParam speed, level;
+    std::atomic<bool> mute { false }, solo { false };        // of this cell
 
     void saveTo (juce::XmlElement& layerElement) const;     // adds <Speed> and <Level> children
     void loadFrom (const juce::XmlElement& layerElement);   // message thread; notifies listeners

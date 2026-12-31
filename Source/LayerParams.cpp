@@ -72,6 +72,7 @@ void LayerParams::saveTo (juce::XmlElement& layer) const
     {
         auto* m = layer.createNewChildElement (tag);
         m->setAttribute ("knob", (double) p.getKnob());
+        m->setAttribute ("random", (double) p.getRandomRange());
         m->setAttribute ("env", p.isEnvelopeMode() ? 1 : 0);
 
         const auto e = p.getEnvelope();
@@ -85,6 +86,8 @@ void LayerParams::saveTo (juce::XmlElement& layer) const
 
     put ("Speed", speed);
     put ("Level", level);
+    layer.setAttribute ("mute", mute.load());
+    layer.setAttribute ("solo", solo.load());
     layer.getChildByName ("Level")->setAttribute ("taper", 1);   // point heights use the -6 dB per halving scale
 }
 
@@ -98,6 +101,7 @@ void LayerParams::loadFrom (const juce::XmlElement& layer)
 
         p.setKnob ((float) m->getDoubleAttribute ("knob", (double) p.getDefault()));
         p.setEnvelopeMode (m->getIntAttribute ("env", 0) != 0);
+        p.setRandomRange ((float) m->getDoubleAttribute ("random", 0.0));
 
         mod::Envelope e;
         for (auto* pt : m->getChildIterator())
@@ -115,5 +119,7 @@ void LayerParams::loadFrom (const juce::XmlElement& layer)
 
     get ("Speed", speed);
     get ("Level", level);
+    mute.store (layer.getBoolAttribute ("mute", false));
+    solo.store (layer.getBoolAttribute ("solo", false));
     sendChangeMessage();
 }

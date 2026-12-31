@@ -44,6 +44,19 @@ void SamplerLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int 
     g.setColour (slider.findColour (juce::Slider::rotarySliderFillColourId));
     g.strokePath (value, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
 
+    const double lo = slider.getProperties().getWithDefault ("rndLo", 0.0);     // random range
+    const double hi = slider.getProperties().getWithDefault ("rndHi", 0.0);
+
+    if (hi > lo)
+    {
+        const bool on = slider.getProperties().getWithDefault ("rndOn", false);
+        juce::Path arc;
+        arc.addCentredArc (centre.x, centre.y, radius + 3.0f, radius + 3.0f, 0.0f,
+                           startAngle + (float) lo * (endAngle - startAngle), startAngle + (float) hi * (endAngle - startAngle), true);
+        g.setColour (on ? juce::Colours::white.withAlpha (0.85f) : theme::subtle.withAlpha (0.5f));
+        g.strokePath (arc, juce::PathStrokeType (2.0f));
+    }
+
     const float td = thickness * 1.5f;                                          // thumb
     g.setColour (juce::Colours::white);
     g.fillEllipse (juce::Rectangle<float> (td, td).withCentre ({ centre.x + arcRadius * std::sin (angle),
@@ -54,6 +67,20 @@ void SamplerLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int 
     g.drawFittedText (slider.getTextFromValue (slider.getValue()),
                       juce::Rectangle<float> (radius * 1.3f, radius * 0.6f).withCentre (centre).toNearestInt(),
                       juce::Justification::centred, 1, 0.6f);
+}
+
+// The small M / S buttons are too narrow for the default text margins.
+void SamplerLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over, bool down)
+{
+    if (b.getWidth() >= 32)
+    {
+        juce::LookAndFeel_V4::drawButtonText (g, b, over, down);
+        return;
+    }
+
+    g.setFont (juce::FontOptions (13.0f));
+    g.setColour (b.findColour (b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId));
+    g.drawText (b.getButtonText(), b.getLocalBounds(), juce::Justification::centred, false);
 }
 
 void SamplerLookAndFeel::drawTabButton (juce::TabBarButton& button, juce::Graphics& g, bool isMouseOver, bool)
@@ -75,10 +102,10 @@ void SamplerLookAndFeel::drawTabButton (juce::TabBarButton& button, juce::Graphi
 
     g.setColour (front ? theme::textOn (colour) : theme::text);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText (button.getButtonText(), area.toNearestInt(), juce::Justification::centred, false);
+    g.drawText (button.getButtonText(), button.getTextArea(), juce::Justification::centred, false);
 }
 
-int SamplerLookAndFeel::getTabButtonBestWidth (juce::TabBarButton&, int) { return 120; }
+int SamplerLookAndFeel::getTabButtonBestWidth (juce::TabBarButton&, int) { return 150; }
 
 void SamplerLookAndFeel::drawTabAreaBehindFrontButton (juce::TabbedButtonBar&, juce::Graphics&, int, int) {}
 
@@ -105,7 +132,10 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
     setWantsKeyboardFocus (true);
 
     for (int t = 0; t < layercfg::kTabs; ++t)
+    {
         tabs.addTab (layercfg::kTabNames[t], theme::layerColour (t), -1);
+        addTabMuteSolo (t);
+    }
 
     for (int i = 0; i < layercfg::kCount; ++i)
     {
@@ -113,6 +143,7 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
         pages[(size_t) i]->onSelectedSampleChanged = [this] (int cell, std::shared_ptr<const SampleData> s) { timeline.setSample (cell, std::move (s)); };
         pages[(size_t) i]->onStatusChanged = [this] { repaint (statusArea); };
         pages[(size_t) i]->onModulationChanged = [this] (int cell) { timeline.modulationChanged (cell); };
+        pages[(size_t) i]->onMuteSoloChanged = [this] { muteSoloChanged(); };
         addChildComponent (*pages[(size_t) i]);
 
         timeline.setModulationSource (i, processor.getLayer (i));
@@ -160,6 +191,22 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
         timeline.setTailOnRelease (tailToggle.getToggleState());
     };
     addChildComponent (tailToggle);
+
+    randomSampleButton.setComponentID ("randomSample");
+    randomSampleButton.setTooltip ("Each play picks a random file in every cell");
+    randomModButton.setComponentID ("randomMod");
+    randomModButton.setTooltip ("Each play randomises level and speed within the RND ranges");
+    for (auto* b : { &randomSampleButton, &randomModButton })
+    {
+        b->setClickingTogglesState (true);
+        addAndMakeVisible (b);
+    }
+    randomSampleButton.onClick = [this] { processor.setRandomSample (randomSampleButton.getToggleState()); };
+    randomModButton.onClick = [this]
+    {
+        processor.setRandomMod (randomModButton.getToggleState());
+        refreshPlayControls();
+    };
 
     refreshPlayControls();
     processor.addChangeListener (this);
@@ -228,6 +275,52 @@ void SamplerEditor::refreshPlayControls()
     rateSlider.setEnabled (burst);
     tailToggle.setToggleState (processor.isTailOnRelease(), juce::dontSendNotification);
     timeline.setTailOnRelease (processor.isTailOnRelease());
+
+    randomSampleButton.setToggleState (processor.isRandomSample(), juce::dontSendNotification);
+    randomModButton.setToggleState (processor.isRandomMod(), juce::dontSendNotification);
+
+    for (auto& page : pages)
+        page->setRandomActive (processor.isRandomMod());
+
+    for (int t = 0; t < layercfg::kTabs; ++t)
+    {
+        tabMuteButtons[(size_t) t]->setToggleState (processor.isTabMuted (t), juce::dontSendNotification);
+        tabSoloButtons[(size_t) t]->setToggleState (processor.isTabSoloed (t), juce::dontSendNotification);
+    }
+
+    muteSoloChanged();
+}
+
+void SamplerEditor::addTabMuteSolo (int tab)
+{
+    struct Pair : juce::Component
+    {
+        juce::TextButton mute { "M" }, solo { "S" };
+        void resized() override
+        {
+            mute.setBounds (0, 0, getWidth() / 2 - 1, getHeight());
+            solo.setBounds (getWidth() / 2 + 1, 0, getWidth() / 2 - 1, getHeight());
+        }
+    };
+
+    auto pair = std::make_unique<Pair>();
+
+    for (auto* b : { &pair->mute, &pair->solo })
+    {
+        b->setClickingTogglesState (true);
+        pair->addAndMakeVisible (b);
+    }
+
+    pair->mute.setColour (juce::TextButton::buttonOnColourId, theme::danger.darker (0.3f));
+    pair->solo.setColour (juce::TextButton::buttonOnColourId, theme::warning.darker (0.5f));
+    pair->mute.setComponentID ("tabMute" + juce::String (tab));
+    pair->solo.setComponentID ("tabSolo" + juce::String (tab));
+    pair->mute.onClick = [this, tab, b = &pair->mute] { processor.setTabMuted (tab, b->getToggleState()); muteSoloChanged(); };
+    pair->solo.onClick = [this, tab, b = &pair->solo] { processor.setTabSoloed (tab, b->getToggleState()); muteSoloChanged(); };
+    tabMuteButtons[(size_t) tab] = &pair->mute;
+    tabSoloButtons[(size_t) tab] = &pair->solo;
+    pair->setSize (46, 20);
+    tabs.getTabButton (tab)->setExtraComponent (pair.release(), juce::TabBarButton::afterText);
 }
 
 void SamplerEditor::changeListenerCallback (juce::ChangeBroadcaster*) { refreshPlayControls(); }
@@ -302,8 +395,12 @@ void SamplerEditor::resized()
     burstButton.setBounds (modeRow.removeFromLeft (84));
     modeRow.removeFromLeft (pad);
     rateLabelArea = modeRow.removeFromLeft (44);
-    rateSlider.setBounds (modeRow.removeFromLeft (300));
-    tailToggle.setBounds (modeRow.removeFromRight (200));
+    rateSlider.setBounds (modeRow.removeFromLeft (180));
+    modeRow.removeFromLeft (pad);
+    randomSampleButton.setBounds (modeRow.removeFromLeft (112));
+    modeRow.removeFromLeft (4);
+    randomModButton.setBounds (modeRow.removeFromLeft (130));
+    tailToggle.setBounds (modeRow.removeFromRight (juce::jmin (190, modeRow.getWidth())));
 
     r.removeFromTop (gap);
     statusArea = r.removeFromBottom (statusH);

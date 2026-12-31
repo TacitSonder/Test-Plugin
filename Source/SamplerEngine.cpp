@@ -45,6 +45,7 @@ void SamplerEngine::prepare (double sampleRate) noexcept
     hostSampleRate = sampleRate > 0.0 ? sampleRate : 44100.0;
     reset();
     levelPrev = params.level.getAudioValue();                                  // no ramp on the first block
+    mutePrev = audible ? 1.0f : 0.0f;
     lastTriggerCount = triggerCount.load (std::memory_order_acquire);   // ignore clicks from before
 }
 
@@ -75,6 +76,28 @@ void SamplerEngine::dropStaleVoices() noexcept
             stopVoice (v);
 }
 
+// The selected file, or (random mode) any loaded one, not the same one twice in a row.
+const SampleData* SamplerEngine::chooseSample() noexcept
+{
+    if (! randomSample)
+        return library.getForAudio (library.getSelectedForAudio());
+
+    const SampleData* loaded[SampleLibrary::kMaxSamples];
+    int n = 0;
+
+    for (int i = 0; i < SampleLibrary::kMaxSamples; ++i)
+        if (const auto* s = library.getForAudio (i))
+            if (s != lastRandom)
+                loaded[n++] = s;
+
+    if (n > 0)
+        lastRandom = loaded[random.nextInt (n)];
+    else
+        lastRandom = library.getForAudio (0);      // only one file (or none)
+
+    return lastRandom;
+}
+
 void SamplerEngine::fadeOutStolen (const Voice& v, float* left, float* right, int offset, int room) noexcept
 {
     const SampleData& s = *v.sample;
@@ -88,7 +111,7 @@ void SamplerEngine::fadeOutStolen (const Voice& v, float* left, float* right, in
     if (count <= 0)
         return;
 
-    const float gain = v.gain * (bm.levelTable != nullptr ? bm.levelTable->at (x) : levelPrev + bm.levelSlope * (float) offset);
+    const float gain = v.gain * (mutePrev + muteSlope * (float) offset) * (bm.levelTable != nullptr ? bm.levelTable->at (x) : levelPrev + bm.levelSlope * (float) offset);
 
     if (s.numChannels > 1)
         renderScalar<true> (srcL, srcR, v.pos, inc, count, gain, -gain / (float) fade, left, right);
@@ -98,7 +121,7 @@ void SamplerEngine::fadeOutStolen (const Voice& v, float* left, float* right, in
 
 void SamplerEngine::startVoice (int velocity, float* left, float* right, int offset, int room) noexcept
 {
-    const SampleData* s = library.getForAudio (library.getSelectedForAudio());
+    const SampleData* s = chooseSample();
 
     if (s == nullptr || s->numFrames <= 0)
         return;
@@ -132,7 +155,18 @@ void SamplerEngine::startVoice (int velocity, float* left, float* right, int off
         ++activeVoices;
     }
 
-    const double baseInc = s->sampleRate / hostSampleRate;
+    double baseInc = s->sampleRate / hostSampleRate;
+    float gain = (float) velocity * (1.0f / 127.0f);
+
+    if (randomMod)          // folded into the voice's constants: no cost while it plays
+    {
+        if (const float db = params.level.getRandomRange(); db > 0.0f)
+            gain *= std::pow (10.0f, (2.0f * random.nextFloat() - 1.0f) * db * 0.05f);
+
+        if (const float semitones = params.speed.getRandomRange(); semitones > 0.0f)
+            baseInc *= std::pow (2.0, (2.0 * random.nextDouble() - 1.0) * (double) semitones / 12.0);
+    }
+
     const double step = baseInc * bm.speedAt (0.0);                      // fade length follows the starting speed
 
     // Fade only where the region cuts into the audio (not at the true file start/end).
@@ -151,7 +185,7 @@ void SamplerEngine::startVoice (int velocity, float* left, float* right, int off
     target->fadeOutStart = fadeOut ? (double) end - fadeSrc   : (double) end;
     target->invFade      = fadeSrc > 0.0 ? 1.0 / fadeSrc : 0.0;
     target->baseInc      = baseInc;
-    target->gain         = (float) velocity * (1.0f / 127.0f);
+    target->gain         = gain;
     target->delay        = (int) std::lround ((double) s->delayMs.load (std::memory_order_relaxed) * 0.001 * hostSampleRate);
     target->age          = ++ageCounter;
 }
@@ -176,7 +210,9 @@ void SamplerEngine::renderVoice (Voice& v, float* left, float* right, int n) noe
 
     // With an envelope active the voice is rendered in short chunks so speed and level can follow
     // it; otherwise a chunk is a whole phase (fade-in, body, fade-out) exactly as without modulation.
-    const int maxChunk = (bm.speedTable != nullptr || bm.levelTable != nullptr) ? kModChunk : 1 << 30;
+    // A silent (muted) voice has no level to follow, only its position.
+    const bool silent = muteStart == 0.0f && muteSlope == 0.0f;
+    const int maxChunk = (bm.speedTable != nullptr || (bm.levelTable != nullptr && ! silent)) ? kModChunk : 1 << 30;
 
     while (n > 0)
     {
@@ -188,7 +224,7 @@ void SamplerEngine::renderVoice (Voice& v, float* left, float* right, int n) noe
 
         const double x0 = (v.pos - v.startPos) * v.invRegion;                       // where we are in the sound, 0..1
         const double inc = v.baseInc * juce::jmax (0.01, bm.speedAt (x0));
-        const float level0 = bm.levelTable != nullptr ? bm.levelTable->at (x0)
+        float level0 = bm.levelTable != nullptr ? bm.levelTable->at (x0)
                                                       : bm.levelStart + bm.levelSlope * (float) done;
 
         double boundary;
@@ -218,10 +254,23 @@ void SamplerEngine::renderVoice (Voice& v, float* left, float* right, int n) noe
         if (bm.levelTable != nullptr)
             levelSlope = (bm.levelTable->at (juce::jmin (1.0, x0 + (double) count * inc * v.invRegion)) - level0) / (float) count;
 
+        if (muteSlope != 0.0f || muteStart != 1.0f)
+        {
+            const float m0 = muteStart + muteSlope * (float) done;
+            const float a = level0 * m0;
+            const float b = (level0 + levelSlope * (float) count) * (m0 + muteSlope * (float) count);
+            level0 = a;
+            levelSlope = (b - a) / (float) count;
+        }
+
         const float gain  = v.gain * level0 * fade0;
         const float dGain = v.gain * (level0 * dFade + fade0 * levelSlope);
 
-        if (std::abs (inc - 1.0) < 1.0e-9 && std::abs (dGain) < 1.0e-9f && std::abs (v.pos - std::floor (v.pos)) < 1.0e-9)
+        if (gain == 0.0f && dGain == 0.0f)
+        {
+            v.pos += inc * (double) count;          // silent (muted or -inf): advance without mixing
+        }
+        else if (std::abs (inc - 1.0) < 1.0e-9 && std::abs (dGain) < 1.0e-9f && std::abs (v.pos - std::floor (v.pos)) < 1.0e-9)
         {
             // Same rate, constant gain, whole-frame position: straight SIMD multiply-add.
             const int start = (int) v.pos;
@@ -250,6 +299,7 @@ void SamplerEngine::renderVoice (Voice& v, float* left, float* right, int n) noe
 
 void SamplerEngine::renderSegment (float* left, float* right, int numSamples, int offsetInBlock) noexcept
 {
+    muteStart = mutePrev + muteSlope * (float) offsetInBlock;
     bm.levelStart = levelPrev + bm.levelSlope * (float) offsetInBlock;
 
     for (auto& v : voices)
@@ -312,6 +362,12 @@ void SamplerEngine::process (juce::AudioBuffer<float>& buffer, const TriggerList
     const float levelNow = params.level.getAudioValue();
     bm.levelSlope = (levelNow - levelPrev) / (float) numSamples;      // knob moves are smoothed across the block
 
+    const float muteNow = audible ? 1.0f : 0.0f;
+    if (activeVoices == 0)
+        mutePrev = muteNow;                       // nothing sounding: no ramp on the next note
+    muteStart = mutePrev;
+    muteSlope = (muteNow - mutePrev) / (float) numSamples;
+
     float* const left  = buffer.getWritePointer (0);
     float* const right = buffer.getWritePointer (1);
 
@@ -354,6 +410,7 @@ void SamplerEngine::process (juce::AudioBuffer<float>& buffer, const TriggerList
     }
 
     levelPrev = levelNow;
+    mutePrev = muteNow;
 
     if (list.size > 0)  perfMon.record (perf::Id::Midi, eventTicks);
     if (rendered)       perfMon.record (perf::Id::VoiceRender, renderTicks);

@@ -827,6 +827,139 @@ int main()
         juce::PNGImageFormat().writeImageToStream (ed->createComponentSnapshot (ed->getLocalBounds()), out);
     }
 
+    std::printf ("[random / mute] ranges, random files, mute and solo\n");
+    {
+        perf::Monitor pm; SampleLibrary lib (pm); LayerParams lp (pm); SamplerEngine eng (lib, lp, pm);
+        CHECK (loadAll (lib, { p3 }), "loaded");
+        pm.prepare (48000.0);
+        auto shot = [&] (bool rs, bool rm, bool on)
+        {
+            eng.setPlayOptions (rs, rm, on);
+            eng.reset();
+            return run (eng, 12288, 512, [] (int b, juce::MidiBuffer& m) { if (b == 0) m.addEvent (noteOn (60, 127), 0); });
+        };
+        auto peak = [] (const Out& o) { float p = 0.0f; for (auto v : o.L) p = juce::jmax (p, std::abs (v)); return p; };
+        auto length = [] (const Out& o) { int n = (int) o.L.size(); while (n > 0 && o.L[(size_t) n - 1] == 0.0f) --n; return n; };
+        eng.prepare (48000.0);
+        const auto plain = shot (false, false, true);
+        lp.level.setRandomRange (6.0f); lp.speed.setRandomRange (12.0f);
+        CHECK (shot (false, false, true).L == plain.L, "ranges do nothing while the toggle is off");
+
+        float lo = 1.0e9f, hi = 0.0f; int shortest = 1 << 30, longest = 0;
+        for (int i = 0; i < 300; ++i)
+        {
+            const auto o = shot (false, true, true);
+            lo = juce::jmin (lo, peak (o) / peak (plain)); hi = juce::jmax (hi, peak (o) / peak (plain));
+            shortest = juce::jmin (shortest, length (o)); longest = juce::jmax (longest, length (o));
+        }
+        std::printf ("    level x%.2f .. x%.2f, length %d .. %d (plain %d)\n", lo, hi, shortest, longest, length (plain));
+        CHECK (lo > 0.49f && lo < 0.56f && hi < 2.01f && hi > 1.8f, "level stays within +/- 6 dB and uses the range");
+        const float ratioShort = (float) shortest / (float) length (plain), ratioLong = (float) longest / (float) length (plain);
+        CHECK (ratioShort > 0.49f && ratioShort < 0.55f && ratioLong < 2.01f && ratioLong > 1.85f, "speed stays within +/- 12 semitones");
+        lp.level.setRandomRange (0.0f); lp.speed.setRandomRange (0.0f);
+        CHECK (shot (false, true, true).L == plain.L, "range 0 = no change");
+
+        CHECK (peak (shot (false, false, false)) == 0.0f && eng.getNumActiveVoices() == 0, "muted: silent, voices still run out");
+        eng.setPlayOptions (false, false, true); eng.prepare (48000.0);
+        auto muted = run (eng, 1024, 512, [&] (int b, juce::MidiBuffer& m) { if (b == 0) m.addEvent (noteOn (60, 127), 0); else eng.setPlayOptions (false, false, false); });
+        float after = 0.0f;
+        for (int i = 512; i < 1024; ++i) after = juce::jmax (after, std::abs (muted.L[(size_t) i]) - std::abs (plain.L[(size_t) i]) * (1.0f - (float) (i - 512) / 512.0f));
+        CHECK (after < 1.0e-4f, "muting a playing voice ramps down over one block");
+
+        lib.addFiles ({ p1 });
+        CHECK (pumpUntil ([&] { return lib.getNumLoaded() == 2; }), "second file");
+        eng.setPlayOptions (false, false, true); eng.prepare (48000.0);
+        const auto a = shot (false, false, true).L;
+        lib.setSelected (1);
+        const auto b = shot (false, false, true).L;
+        std::vector<int> order;
+        for (int i = 0; i < 20; ++i) { const auto o = shot (true, false, true).L; order.push_back (o == a ? 0 : o == b ? 1 : -1); }
+        bool alternates = true;
+        for (size_t i = 1; i < order.size(); ++i) alternates = alternates && order[i] >= 0 && order[i] != order[i - 1];
+        CHECK (a != b && alternates, "random file: both used, never the same twice in a row");
+    }
+
+    std::printf ("[random / mute] solo logic, typed boost, saved state\n");
+    {
+        SamplerProcessor p;
+        const juce::uint32 all = 0xffffu;
+        CHECK (p.getAudibleMask() == all, "everything heard by default");
+        p.getLayer (2).mute = true;
+        CHECK (p.getAudibleMask() == (all & ~4u), "cell mute");
+        p.setTabMuted (1, true);
+        CHECK (p.getAudibleMask() == (all & ~0xf4u), "tab mute");
+        p.getLayer (9).solo = true;
+        CHECK (p.getAudibleMask() == (1u << 9), "cell solo");
+        p.setTabSoloed (0, true);
+        CHECK (p.getAudibleMask() == ((1u << 9) | 0xbu), "tab solo adds to cell solo; mute still wins");
+
+        p.getLayer (0).level.setKnob (6.0f);
+        CHECK (p.getLayer (0).level.getKnob() == 6.0f && std::abs (p.getLayer (0).level.getAudioValue() - 1.9953f) < 1.0e-3f, "typed +6 dB");
+        p.getLayer (0).level.setKnob (99.0f);
+        CHECK (p.getLayer (0).level.getKnob() == 24.0f, "boost limited to +24 dB");
+        p.getLayer (0).level.setKnob (6.0f);
+        p.getLayer (0).level.setRandomRange (3.0f); p.getLayer (0).speed.setRandomRange (2.0f);
+        p.setRandomSample (true); p.setRandomMod (true);
+
+        juce::MemoryBlock state; p.getStateInformation (state);
+        SamplerProcessor q; q.setStateInformation (state.getData(), (int) state.getSize());
+        CHECK (q.getAudibleMask() == p.getAudibleMask() && q.getLayer (2).mute && q.getLayer (9).solo, "mute / solo restored");
+        CHECK (q.getLayer (0).level.getKnob() == 6.0f && q.getLayer (0).level.getRandomRange() == 3.0f && q.getLayer (0).speed.getRandomRange() == 2.0f
+               && q.isRandomSample() && q.isRandomMod(), "boost, ranges and toggles restored");
+
+        std::unique_ptr<juce::AudioProcessorEditor> ed (q.createEditor());
+        ed->setSize (900, 680);
+        std::function<juce::Component* (juce::Component&, const juce::String&)> find = [&] (juce::Component& c, const juce::String& id) -> juce::Component*
+        {
+            if (c.getComponentID() == id && c.isVisible()) return &c;
+            for (auto* child : c.getChildren()) if (auto* f = find (*child, id)) return f;
+            return nullptr;
+        };
+        auto* mute = dynamic_cast<juce::Button*> (find (*ed, "mute"));
+        auto* tabSolo = dynamic_cast<juce::Button*> (find (*ed, "tabSolo0"));
+        CHECK (mute != nullptr && tabSolo != nullptr && tabSolo->getToggleState(), "buttons exist and show the saved state");
+        if (mute != nullptr)
+        {
+            mute->setToggleState (true, juce::sendNotificationSync);
+            mute->triggerClick();
+            pumpUntil ([&] { return ! q.getLayer (0).mute.load(); });
+        }
+
+        Knob* knob = nullptr;
+        std::function<void (juce::Component&)> findKnob = [&] (juce::Component& c)
+        {
+            if (auto* k = dynamic_cast<Knob*> (&c)) if (k->isVisible() && k->getMinimum() == -60.0 && knob == nullptr) knob = k;
+            for (auto* child : c.getChildren()) findKnob (*child);
+        };
+        findKnob (*ed);
+        CHECK (knob != nullptr && knob->getTextFromValue (knob->getValue()) == "+6.0 dB" && knob->getValue() == 0.0, "boost shown, knob at its top");
+        if (knob != nullptr)
+        {
+            knob->onType();
+            juce::Label* entry = nullptr;
+            for (auto* c : knob->getParentComponent()->getChildren()) if (auto* l = dynamic_cast<juce::Label*> (c)) entry = l;
+            CHECK (entry != nullptr && entry->isVisible(), "typing box opens");
+            if (entry != nullptr)
+            {
+                entry->getCurrentTextEditor()->setText ("9,5 dB");
+                entry->hideEditor (false);
+                CHECK (q.getLayer (0).level.getKnob() == 9.5f && ! entry->isVisible(), "typed value applied");
+            }
+            knob->onReset();
+            CHECK (q.getLayer (0).level.getKnob() == 0.0f, "reset clears the boost");
+        }
+        q.getLayer (0).level.setRandomRange (6.0f);
+        for (int i = 0; i < 4; ++i) q.getLibrary (i).addFiles ({ p3 });
+        pumpUntil ([&] { return q.getLibrary (3).getNumLoaded() == 1; });
+        q.getLayer (1).mute = true;
+        std::unique_ptr<juce::AudioProcessorEditor> shown;
+        ed.reset(); shown.reset (q.createEditor()); shown->setSize (900, 680);
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("editor2.png");
+        file.deleteFile();
+        juce::FileOutputStream out (file);
+        juce::PNGImageFormat().writeImageToStream (shown->createComponentSnapshot (shown->getLocalBounds()), out);
+    }
+
     std::printf ("[library] closing while files are still loading\n");
     for (int i = 0; i < 20; ++i)
     {
@@ -857,8 +990,8 @@ int main()
         CHECK (std::abs (lp.speed.toNorm (1.0f) - 0.5) < 1e-9 && std::abs (lp.speed.fromNorm (0.75) - 2.0f) < 1e-5f, "speed: logarithmic, x1 in the middle, x2 at 75 %");
         lp.speed.setEnvelope (mod::Envelope::flat (0.75f));
         CHECK (std::abs (lp.speed.readTable().at (0.5) - 2.0f) < 1e-5f, "published table holds real speed values");
-        lp.level.setKnob (7.0f); lp.speed.setKnob (0.0f);
-        CHECK (lp.level.getKnob() == 0.0f && lp.speed.getKnob() == 0.25f, "knobs are clamped to their range");
+        lp.level.setKnob (99.0f); lp.speed.setKnob (0.0f);
+        CHECK (lp.level.getKnob() == 24.0f && lp.speed.getKnob() == 0.25f, "clamped: level may be typed up to +24 dB");
         lp.level.setKnob (-99.0f);
         CHECK (lp.level.getKnob() == -60.0f && lp.level.getAudioValue() == 0.0f, "level: the bottom of the range is silence");
         lp.level.setKnob (0.0f);

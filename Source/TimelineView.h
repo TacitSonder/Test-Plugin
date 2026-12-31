@@ -37,7 +37,8 @@ public:
 
     void setSample (int layer, std::shared_ptr<const SampleData> newSample);   // also re-reads region + delay
     void setActiveTab (int tab);                                               // its cells get the handles
-    void setTailOnRelease (bool);                                              // tail tab: t = 0 is the release
+    void setTailOnRelease (bool);
+    void setAudibleMask (juce::uint32);                                        // muted cells are dimmed                                              // tail tab: t = 0 is the release
     void setModulationSource (int layer, const LayerParams&);                  // must outlive this view
     void modulationChanged (int layer);                                        // SPEED or LEVEL was edited
     void setScaleMs (int ms);
@@ -87,6 +88,7 @@ private:
     int scaleMs = 1000;
     int activeTab = 0;
     bool tailOnRelease = false;
+    juce::uint32 audibleMask = 0xffffffffu;
     juce::Image ghosts;                            // background + faint outlines of the other tabs
     float ghostScale = 0.0f;
     bool ghostsStale = true;

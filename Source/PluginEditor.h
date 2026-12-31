@@ -18,6 +18,7 @@ public:
 
     void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height, float sliderPos,
                            float startAngle, float endAngle, juce::Slider&) override;
+    void drawButtonText (juce::Graphics&, juce::TextButton&, bool isMouseOver, bool isMouseDown) override;
     void drawTabButton (juce::TabBarButton&, juce::Graphics&, bool isMouseOver, bool isMouseDown) override;
     int getTabButtonBestWidth (juce::TabBarButton&, int tabDepth) override;
     void drawTabAreaBehindFrontButton (juce::TabbedButtonBar&, juce::Graphics&, int w, int h) override;
@@ -102,6 +103,8 @@ private:
     int cellAt (juce::Point<int>) const noexcept;         // -1 = not over a cell
     void highlightDrop (int index);
     void refreshPlayControls();
+    void addTabMuteSolo (int tab);
+    void muteSoloChanged()        { timeline.setAudibleMask (processor.getAudibleMask()); }
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void layoutOverlay();
     LayerPage& focusedPage() noexcept { return *pages[(size_t) focusedCell]; }
@@ -115,6 +118,8 @@ private:
     juce::TextButton oneShotButton { "One shot" }, burstButton { "Burst" };
     juce::Slider rateSlider;
     juce::ToggleButton tailToggle { "TAIL fires on release" };
+    juce::TextButton randomSampleButton { "Random sample" }, randomModButton { "Random lvl/speed" };
+    std::array<juce::TextButton*, (size_t) layercfg::kTabs> tabMuteButtons {}, tabSoloButtons {};   // owned by the tabs
     juce::TextButton perfButton { "Perf" };
     std::array<std::unique_ptr<LayerPage>, (size_t) layercfg::kCount> pages;
     TimelineView timeline;                       // shared by all layers: stays put when the tab changes

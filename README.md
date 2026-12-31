@@ -8,6 +8,14 @@ plays the one selected in its dropdown.
   complete sampler: up to 8 files, dropdown, undo history, selection, SPEED, LEVEL and delay. Every
   trigger plays all 16 cells and sums them. Click a cell to make Ctrl+Z and the status line refer to
   it. Tab names are in `Source/LayerConfig.h`.
+* **Mute / solo:** **M** and **S** on every cell and on every tab. Mute wins; if anything is soloed,
+  only soloed cells and tabs are heard. Muted sounds keep running silently.
+* **Typing values:** double-click the number inside a knob. LEVEL can be typed up to +24 dB (the
+  knob itself stops at 0). Double-click the ring, or Alt-click, to reset.
+* **Randomise:** **Random sample** picks any loaded file of each cell on every play (never the same
+  twice in a row). **Random lvl/speed** varies each play within the **RND** bar under each knob (drag
+  sideways; double-click = off): LEVEL in +/- dB, SPEED in +/- semitones, around the knob or envelope.
+  Burst shots each get new values. The waveforms show the un-randomised values and the selected file.
 * **Drop files** on a cell (several at once is fine). Formats: WAV, AIFF, FLAC, OGG, MP3 (Windows
   also reads other Windows Media formats).
 * **One shot / Burst:** in **Burst**, holding Play (or a MIDI note) retriggers every cell each
@@ -63,6 +71,7 @@ plays the one selected in its dropdown.
   thread through atomic pointers. Removed samples are freed only after the audio thread has moved
   on, so a block in flight can never read freed memory.
 * Burst timing is computed on the audio thread, sample-accurately (`Source/Trigger.h`).
+* Random values are rolled once when a voice starts. Silent voices are advanced without mixing.
 * All cells share one pool of loader threads. The timeline caches the other tabs as one image.
 * Timeline modulation: no timer. An edit marks the outline stale and requests a repaint; it is
   rebuilt in `paint()`, at most once per frame. SPEED re-reads the audio columns; LEVEL only
