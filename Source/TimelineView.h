@@ -38,6 +38,14 @@ public:
     void setSample (int layer, std::shared_ptr<const SampleData> newSample);   // also re-reads region + delay
     void setActiveTab (int tab);                                               // its cells get the handles
     void setTailOnRelease (bool);
+    // Random offsets of the shot being shown, as multipliers on the layer's level and speed.
+    void setVariation (int layer, float gain, float speed);
+    int getDraggedLayer() const noexcept          { return dragLayer; }
+    // While shots are followed, the faint outlines of the other tabs are redrawn at most every
+    // kGhostMs (they are by far the most expensive part). flushGhosts() catches up on the last one.
+    static constexpr juce::uint32 kGhostMs = 200;
+    void setFollowingShots (bool b) noexcept      { followingShots = b; }
+    void flushGhosts();
     void setAudibleMask (juce::uint32);                                        // muted cells are dimmed                                              // tail tab: t = 0 is the release
     void setModulationSource (int layer, const LayerParams&);                  // must outlive this view
     void modulationChanged (int layer);                                        // SPEED or LEVEL was edited
@@ -67,7 +75,8 @@ private:
 
         const LayerParams* params = nullptr;
         waveform::TimelineColumns columns;
-        bool columnsStale = true;
+        bool columnsStale = true, pathStale = false;
+        float gainScale = 1.0f, speedScale = 1.0f;
         juce::uint32 speedRevision = 0, levelRevision = 0;   // what columns / path were built from
     };
 
@@ -91,7 +100,8 @@ private:
     juce::uint32 audibleMask = 0xffffffffu;
     juce::Image ghosts;                            // background + faint outlines of the other tabs
     float ghostScale = 0.0f;
-    bool ghostsStale = true;
+    bool ghostsStale = true, ghostsUrgent = true, followingShots = false;
+    juce::uint32 ghostTime = 0;
     int dragLayer = -1;                            // cell index
     float grabOffset = 0.0f;
 

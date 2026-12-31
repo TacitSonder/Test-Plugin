@@ -17,7 +17,8 @@ public:
     ~LayerPage() override;
 
     // Tell the editor what changed so it can update the shared timeline and the status line.
-    std::function<void (int layer, std::shared_ptr<const SampleData>)> onSelectedSampleChanged;
+    // The file the timeline should show: the selected one, or the one the last shot picked.
+    std::function<void (int layer, std::shared_ptr<const SampleData>, float gain, float speed)> onDisplayChanged;
     std::function<void()> onStatusChanged;
     std::function<void (int layer)> onModulationChanged;    // SPEED or LEVEL changed
     std::function<void()> onMuteSoloChanged;
@@ -27,6 +28,13 @@ public:
     const juce::String& getStatusText() const noexcept { return statusText; }
     bool isStatusWarning() const noexcept       { return statusIsWarning; }
     void setDropHighlight (bool shouldHighlight) { waveform.setDropHighlight (shouldHighlight); }
+    void pollShot();                            // message thread: follow the latest random shot
+    void forgetShot();                          // back to the selected file
+    int getShownSlot() const noexcept           { return shownSlot; }
+    bool isShowingShot() const noexcept         { return shownShot != 0; }
+    void visibilityChanged() override           { updateDisplay(); }
+    void mouseEnter (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void setFocused (bool b)                    { if (b != focused) { focused = b; repaint(); } }   // target of undo / status line
     void paint (juce::Graphics&) override;
 
@@ -52,6 +60,11 @@ private:
     juce::String statusText;
     bool statusIsWarning = false;
     bool focused = false;
+    bool hovering = false;                      // over the waveform: show the file being edited
+    juce::uint64 shownShot = 0;
+    int shownSlot = 0;
+    void updateDisplay();
+    void updateCellView();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LayerPage)
 };

@@ -60,6 +60,18 @@ public:
         audible = isAudible;                    // false: voices keep running silently (mute / solo)
     }
 
+    // What the latest voice started with, for the UI: written by the audio thread as one atomic
+    // word (no lock, no message posted). Only written while a random option is on.
+    struct Shot
+    {
+        bool valid = false;
+        int slot = 0;                               // which file of the bank
+        float levelDb = 0.0f, semitones = 0.0f;     // random offsets
+    };
+    juce::uint64 getLastShot() const noexcept      { return lastShot.load (std::memory_order_relaxed); }
+    void clearLastShot() noexcept                  { lastShot.store (0, std::memory_order_relaxed); }
+    static Shot unpackShot (juce::uint64) noexcept;
+
     int getNumActiveVoices() const noexcept { return activeVoices; }
 
 private:
@@ -95,7 +107,7 @@ private:
     void startVoice (int velocity, float* left, float* right, int offset, int room) noexcept;
     void fadeOutStolen (const Voice&, float* left, float* right, int offset, int room) noexcept;
     void stopVoice (Voice&) noexcept;
-    const SampleData* chooseSample() noexcept;
+    const SampleData* chooseSample (int& slot) noexcept;
     void dropStaleVoices() noexcept;
     void renderSegment (float* left, float* right, int numSamples, int offsetInBlock) noexcept;
     void renderVoice (Voice&, float* left, float* right, int numSamples) noexcept;
@@ -117,5 +129,6 @@ private:
     float mutePrev = 1.0f, muteStart = 1.0f, muteSlope = 0.0f;     // mute / solo gain, ramped over one block
     juce::Random random;
     const SampleData* lastRandom = nullptr;      // only compared, never read
+    std::atomic<juce::uint64> lastShot { 0 };
     TriggerList scratch;                        // used by the MidiBuffer overload
 };

@@ -140,7 +140,11 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
     for (int i = 0; i < layercfg::kCount; ++i)
     {
         pages[(size_t) i] = std::make_unique<LayerPage> (processor, i);
-        pages[(size_t) i]->onSelectedSampleChanged = [this] (int cell, std::shared_ptr<const SampleData> s) { timeline.setSample (cell, std::move (s)); };
+        pages[(size_t) i]->onDisplayChanged = [this] (int cell, std::shared_ptr<const SampleData> s, float gain, float speed)
+        {
+            timeline.setVariation (cell, gain, speed);
+            timeline.setSample (cell, std::move (s));
+        };
         pages[(size_t) i]->onStatusChanged = [this] { repaint (statusArea); };
         pages[(size_t) i]->onModulationChanged = [this] (int cell) { timeline.modulationChanged (cell); };
         pages[(size_t) i]->onMuteSoloChanged = [this] { muteSoloChanged(); };
@@ -148,6 +152,7 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
 
         timeline.setModulationSource (i, processor.getLayer (i));
         timeline.setSample (i, processor.getLibrary (i).getSample (processor.getLibrary (i).getSelected()));
+        pages[(size_t) i]->pollShot();           // a shot may already have played
     }
 
     tabs.onChange = [this] (int tab) { setActiveTab (tab); };
@@ -201,10 +206,16 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
         b->setClickingTogglesState (true);
         addAndMakeVisible (b);
     }
-    randomSampleButton.onClick = [this] { processor.setRandomSample (randomSampleButton.getToggleState()); };
+    randomSampleButton.onClick = [this]
+    {
+        processor.setRandomSample (randomSampleButton.getToggleState());
+        for (auto& page : pages) page->forgetShot();
+        updateShotPolling();
+    };
     randomModButton.onClick = [this]
     {
         processor.setRandomMod (randomModButton.getToggleState());
+        for (auto& page : pages) page->forgetShot();
         refreshPlayControls();
     };
 
@@ -215,7 +226,7 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
     timeline.onDelayChanged = [this] (int layer, float ms, bool committed)
     {
         auto& lib = processor.getLibrary (layer);
-        lib.setDelay (lib.getSelected(), ms, committed);
+        lib.setDelay (pages[(size_t) layer]->getShownSlot(), ms, committed);    // the file on screen
     };
     addAndMakeVisible (timeline);
 
@@ -263,6 +274,7 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
 SamplerEditor::~SamplerEditor()
 {
     processor.releasePlay();                  // never leave a burst running
+    stopTimer();
     processor.removeChangeListener (this);
     setLookAndFeel (nullptr);
 }
@@ -289,6 +301,35 @@ void SamplerEditor::refreshPlayControls()
     }
 
     muteSoloChanged();
+    updateShotPolling();
+}
+
+// The audio thread can't post messages, so the views look for new shots. Only while a random
+// option is on: otherwise there is no timer at all.
+void SamplerEditor::updateShotPolling()
+{
+    timeline.setFollowingShots (processor.isRandomSample() || processor.isRandomMod());
+
+    if (processor.isRandomSample() || processor.isRandomMod())
+    {
+        if (! isTimerRunning())
+            startTimerHz (20);                     // plenty to see, even at the fastest burst rate
+    }
+    else
+    {
+        stopTimer();
+    }
+
+    timerCallback();
+}
+
+void SamplerEditor::timerCallback()
+{
+    for (int i = 0; i < layercfg::kCount; ++i)
+        if (pages[(size_t) i] != nullptr && i != timeline.getDraggedLayer())    // not under the user's hand
+            pages[(size_t) i]->pollShot();
+
+    timeline.flushGhosts();
 }
 
 void SamplerEditor::addTabMuteSolo (int tab)

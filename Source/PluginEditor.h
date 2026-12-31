@@ -78,7 +78,8 @@ private:
 
 class SamplerEditor : public juce::AudioProcessorEditor,
                       public juce::FileDragAndDropTarget,
-                      private juce::ChangeListener
+                      private juce::ChangeListener,
+                      private juce::Timer
 {
 public:
     explicit SamplerEditor (SamplerProcessor&);
@@ -103,6 +104,8 @@ private:
     int cellAt (juce::Point<int>) const noexcept;         // -1 = not over a cell
     void highlightDrop (int index);
     void refreshPlayControls();
+    void updateShotPolling();
+    void timerCallback() override;
     void addTabMuteSolo (int tab);
     void muteSoloChanged()        { timeline.setAudibleMask (processor.getAudibleMask()); }
     void changeListenerCallback (juce::ChangeBroadcaster*) override;

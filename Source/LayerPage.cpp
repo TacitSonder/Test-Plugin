@@ -53,6 +53,7 @@ LayerPage::LayerPage (SamplerProcessor& p, int layerIndex)
 
     selection.onCommit = [this] (int start, int end) { library.setRegion (library.getSelected(), start, end); };
     addAndMakeVisible (selection);                       // above the waveform
+    selection.addMouseListener (this, false);
 
     speedControl.onChange = levelControl.onChange = [this] { if (onModulationChanged) onModulationChanged (index); };
     addAndMakeVisible (speedControl);
@@ -123,6 +124,82 @@ void LayerPage::sampleLibraryChanged()
     refreshFromLibrary();
 }
 
+void LayerPage::pollShot()
+{
+    const bool on = processor.isRandomSample() || processor.isRandomMod();
+    const auto shot = on ? processor.getEngine (index).getLastShot() : 0;
+
+    if (shot != shownShot)
+    {
+        shownShot = shot;
+        updateDisplay();
+    }
+}
+
+void LayerPage::forgetShot()
+{
+    processor.getEngine (index).clearLastShot();
+    shownShot = 0;
+    updateDisplay();
+}
+
+void LayerPage::updateDisplay()
+{
+    const auto shot = SamplerEngine::unpackShot (shownShot);
+    shownSlot = library.getSelected();
+    float gain = 1.0f, speed = 1.0f;
+
+    if (shot.valid && processor.isRandomSample() && library.getSample (shot.slot) != nullptr)
+        shownSlot = shot.slot;
+
+    if (shot.valid && processor.isRandomMod())
+    {
+        gain = juce::Decibels::decibelsToGain (shot.levelDb);
+        speed = std::pow (2.0f, shot.semitones / 12.0f);
+    }
+
+    updateCellView();
+
+    if (onDisplayChanged)
+        onDisplayChanged (index, library.getSample (shownSlot), gain, speed);
+}
+
+// The cell's own waveform: only kept up to date while on screen. While the mouse is on it (or a
+// region is being edited) it shows the selected file, plain, because that is what editing changes.
+void LayerPage::updateCellView()
+{
+    if (! isVisible())
+        return;
+
+    const bool editing = hovering || selection.isBusy();
+    const auto sample = library.getSample (editing ? library.getSelected() : shownSlot);
+    const auto shot = SamplerEngine::unpackShot (shownShot);
+    const bool varied = ! editing && shot.valid && processor.isRandomMod();
+
+    waveform.setVariation (varied ? juce::Decibels::decibelsToGain (shot.levelDb) : 1.0f,
+                           varied ? std::pow (2.0f, shot.semitones / 12.0f) : 1.0f);
+    waveform.setSample (sample);
+    selection.setSample (sample);
+}
+
+void LayerPage::mouseEnter (const juce::MouseEvent& e)
+{
+    if (e.eventComponent == &selection)
+    {
+        hovering = true;
+        updateCellView();
+    }
+}
+
+void LayerPage::mouseExit (const juce::MouseEvent& e)
+{
+    if (e.eventComponent == &selection)
+    {
+        hovering = false;
+        updateCellView();
+    }
+}
+
 void LayerPage::refreshFromLibrary()
 {
     const int n = library.getNumLoaded();
@@ -135,6 +212,8 @@ void LayerPage::refreshFromLibrary()
 
     if (names != menuNames)
     {
+        processor.getEngine (index).clearLastShot();     // its file numbers no longer match
+        shownShot = 0;
         perf::ScopedTimer timer (perfMon, perf::Id::MenuBuild);
         menuNames = names;
 
@@ -167,9 +246,7 @@ void LayerPage::refreshFromLibrary()
     undoButton.setEnabled (library.canUndo());
     redoButton.setEnabled (library.canRedo());
 
-    const auto sample = library.getSample (sel);
-    waveform.setSample (sample);
-    selection.setSample (sample);
+    updateDisplay();
 
     statusText = juce::String (n) + " / " + juce::String (SampleLibrary::kMaxSamples) + " files loaded";
 
@@ -180,6 +257,5 @@ void LayerPage::refreshFromLibrary()
     if (statusIsWarning)
         statusText << "   |   " << library.getStatusMessage();
 
-    if (onSelectedSampleChanged)  onSelectedSampleChanged (index, sample);
     if (onStatusChanged)          onStatusChanged();
 }

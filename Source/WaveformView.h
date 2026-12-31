@@ -21,6 +21,9 @@ public:
 
     void setSample (std::shared_ptr<const SampleData> newSample);
     void setDropHighlight (bool shouldHighlight);
+    // Random shot being shown: height x gain, length x 1/speed. {1, 1} = the plain file.
+    void setVariation (float gain, float speed);
+    float getStretch() const noexcept      { return 1.0f / speedScale; }
     void setAccent (juce::Colour c)       { accent = c; repaint(); }
 
     // Where the waveform is drawn, in this component's coordinates.
@@ -49,6 +52,10 @@ private:
     juce::String info;
     int infoWidth = 0;
     double viewStart = 0.0, viewLen = 0.0;
+    float gainScale = 1.0f, speedScale = 1.0f;
+    const SampleData* zoomedSample = nullptr;    // zoom to restore when that file is shown again
+    double zoomedStart = 0.0, zoomedLen = 0.0;
+    void updateInfo();
     std::vector<float> columnTop, columnBottom;   // scratch, reused between rebuilds
     bool dropHighlight = false;
     juce::Colour accent { 0xff4fc3f7 };

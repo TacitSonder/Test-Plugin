@@ -49,9 +49,33 @@ void TimelineView::setActiveTab (int tab)
     if (tab != activeTab)
     {
         activeTab = tab;
-        ghostsStale = true;
+        ghostsStale = ghostsUrgent = true;
         repaint();
     }
+}
+
+void TimelineView::flushGhosts()
+{
+    if (ghostsStale && juce::Time::getMillisecondCounter() - ghostTime >= kGhostMs)
+        repaint (waveArea.getSmallestIntegerContainer());
+}
+
+void TimelineView::setVariation (int layer, float gain, float speed)
+{
+    auto& l = layers[(size_t) layer];
+
+    if (gain == l.gainScale && speed == l.speedScale)
+        return;
+
+    l.columnsStale = l.columnsStale || speed != l.speedScale;      // speed needs the audio again, level doesn't
+    l.pathStale = true;
+    l.gainScale = gain;
+    l.speedScale = speed;
+
+    if (layercfg::tabOf (layer) != activeTab)
+        ghostsStale = true;
+
+    repaint();
 }
 
 void TimelineView::setAudibleMask (juce::uint32 mask)
@@ -59,7 +83,7 @@ void TimelineView::setAudibleMask (juce::uint32 mask)
     if (mask != audibleMask)
     {
         audibleMask = mask;
-        ghostsStale = true;
+        ghostsStale = ghostsUrgent = true;
         repaint();
     }
 }
@@ -96,6 +120,7 @@ void TimelineView::setScaleMs (int ms)
     if (ms != scaleMs)
     {
         scaleMs = ms;
+        ghostsUrgent = ghostsStale = true;
         for (auto& l : layers)
             l.columnsStale = true;
         repaint();
@@ -104,6 +129,7 @@ void TimelineView::setScaleMs (int ms)
 
 void TimelineView::resized()
 {
+    ghostsUrgent = ghostsStale = true;
     const float margin = (float) juce::jlimit (6, 14, juce::jmin (getWidth(), getHeight()) / 20);
     auto b = getLocalBounds().toFloat().reduced (margin);
 
@@ -127,12 +153,12 @@ bool TimelineView::updateOutline (LayerView& l)
     const auto levelRev = l.params != nullptr ? l.params->level.getRevision() : 0u;
     const bool columnsStale = l.columnsStale || speedRev != l.speedRevision;
 
-    if (! columnsStale && levelRev == l.levelRevision)
+    if (! columnsStale && ! l.pathStale && levelRev == l.levelRevision)
         return false;
 
     perf::ScopedTimer timer (perfMon, perf::Id::TimelinePath);
 
-    l.columnsStale = false;
+    l.columnsStale = l.pathStale = false;
     l.speedRevision = speedRev;
     l.levelRevision = levelRev;
     l.path.clear();
@@ -144,14 +170,14 @@ bool TimelineView::updateOutline (LayerView& l)
 
     if (columnsStale)
         waveform::buildTimelineColumns (*l.sample, l.regionStart, l.regionEnd, (double) scaleMs, (double) waveArea.getWidth(),
-                                        p != nullptr ? (double) p->speed.getAudioValue() : 1.0,
+                                        (p != nullptr ? (double) p->speed.getAudioValue() : 1.0) * (double) l.speedScale,
                                         p != nullptr && p->speed.isEnvelopeMode() ? &p->speed.getUiTable() : nullptr,
-                                        l.columns);
+                                        l.columns, (double) l.speedScale);
 
     waveform::buildModulatedOutline (l.columns,
-                                     p != nullptr ? p->level.getAudioValue() : 1.0f,
+                                     (p != nullptr ? p->level.getAudioValue() : 1.0f) * l.gainScale,
                                      p != nullptr && p->level.isEnvelopeMode() ? &p->level.getUiTable() : nullptr,
-                                     waveArea, l.path, columnTop, columnBottom);
+                                     waveArea, l.path, columnTop, columnBottom, l.gainScale);
     return true;
 }
 
@@ -165,7 +191,8 @@ void TimelineView::renderGhosts (float pixelScale)
         ghosts = juce::Image (juce::Image::RGB, w, h, false);
 
     ghostScale = pixelScale;
-    ghostsStale = false;
+    ghostsStale = ghostsUrgent = false;
+    ghostTime = juce::Time::getMillisecondCounter();
 
     juce::Graphics g (ghosts);
     g.addTransform (juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY()).scaled (pixelScale));
@@ -208,7 +235,10 @@ void TimelineView::paint (juce::Graphics& g)
 
     const float pixelScale = g.getInternalContext().getPhysicalPixelScaleFactor();
 
-    if (ghostsStale || std::abs (pixelScale - ghostScale) > 1.0e-3f)
+    const bool due = ! followingShots || juce::Time::getMillisecondCounter() - ghostTime >= kGhostMs;
+
+    if ((ghostsStale && (ghostsUrgent || due)) || std::abs (pixelScale - ghostScale) > 1.0e-3f
+        || ghosts.getWidth() != juce::jmax (1, juce::roundToInt ((float) waveArea.getSmallestIntegerContainer().getWidth() * pixelScale)))
         renderGhosts (pixelScale);
 
     if (clip.intersects (rulerArea))

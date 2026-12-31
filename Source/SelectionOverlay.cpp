@@ -33,13 +33,13 @@ void SelectionOverlay::readRegionFromSample()
 float SelectionOverlay::xOf (int frame) const noexcept
 {
     const auto a = waveform.getWaveArea();
-    return a.getX() + (float) (((double) frame - waveform.getViewStart()) / waveform.getViewLength()) * a.getWidth();
+    return a.getX() + (float) (((double) frame - waveform.getViewStart()) / waveform.getViewLength()) * a.getWidth() * waveform.getStretch();
 }
 
 int SelectionOverlay::frameAt (float x) const noexcept
 {
     const auto a = waveform.getWaveArea();
-    const double f = waveform.getViewStart() + (double) (x - a.getX()) / (double) a.getWidth() * waveform.getViewLength();
+    const double f = waveform.getViewStart() + (double) (x - a.getX()) / (double) (a.getWidth() * waveform.getStretch()) * waveform.getViewLength();
     return juce::jlimit (0, numFrames(), (int) std::llround (f));
 }
 
@@ -253,10 +253,13 @@ void SelectionOverlay::showMenu()
     menu.addSeparator();
     menu.addItem (3, "Select whole file", hasSelection);
 
+    menuOpen = true;
     menu.showMenuAsync (juce::PopupMenu::Options(), [safe = juce::Component::SafePointer<SelectionOverlay> (this)] (int result)
     {
         if (safe == nullptr)
             return;
+
+        safe->menuOpen = false;
 
         const int n = safe->numFrames(), pad = (safe->regionEnd - safe->regionStart) / 20;
 

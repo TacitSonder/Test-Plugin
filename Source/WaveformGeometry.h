@@ -42,12 +42,14 @@ namespace waveform
 
     // speedTable == nullptr: knob mode, `speed` is used. Otherwise the envelope drives the speed.
     void buildTimelineColumns (const SampleData& sample, int regionStart, int regionEnd, double scaleMs, double areaWidth,
-                               double speed, const mod::EnvTable* speedTable, TimelineColumns& columns);
+                               double speed, const mod::EnvTable* speedTable, TimelineColumns& columns,
+                               double envelopeSpeedScale = 1.0);     // multiplies the envelope (not `speed`)
 
     // levelTable == nullptr: knob mode, `gain` is used. Otherwise the envelope drives the gain.
     void buildModulatedOutline (const TimelineColumns& columns, float gain, const mod::EnvTable* levelTable,
                                 juce::Rectangle<float> area, juce::Path& outline,
-                                std::vector<float>& scratchTop, std::vector<float>& scratchBottom);
+                                std::vector<float>& scratchTop, std::vector<float>& scratchBottom,
+                                float envelopeGainScale = 1.0f);     // multiplies the envelope (not `gain`)
 
     // Smallest "nice" ruler step (1, 2, 5 x 10^n ms) that keeps ticks >= minSpacingPx apart.
     inline double niceTickStepMs (double scaleMs, double widthPx, double minSpacingPx) noexcept

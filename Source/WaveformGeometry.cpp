@@ -119,7 +119,8 @@ namespace waveform
     }
 
     void buildTimelineColumns (const SampleData& sample, int regionStart, int regionEnd, double scaleMs, double areaWidth,
-                               double speed, const mod::EnvTable* speedTable, TimelineColumns& out)
+                               double speed, const mod::EnvTable* speedTable, TimelineColumns& out,
+                               double speedScale)
     {
         out.min.clear();
         out.max.clear();
@@ -147,7 +148,7 @@ namespace waveform
                 next = (double) regionStart + (double) (c + 1) * fpc * juce::jmax (0.01, speed);
             else
                 for (int k = 0; k < steps; ++k)
-                    next += fpc / steps * juce::jmax (0.01, (double) speedTable->at ((next - regionStart) * invRegion));
+                    next += fpc / steps * juce::jmax (0.01, (double) speedTable->at ((next - regionStart) * invRegion)) * speedScale;
 
             const int i0 = juce::jlimit (0, end - 1, (int) pos);
             const int i1 = juce::jlimit (i0 + 1, end, (int) next);
@@ -163,7 +164,7 @@ namespace waveform
 
     void buildModulatedOutline (const TimelineColumns& in, float gain, const mod::EnvTable* levelTable,
                                 juce::Rectangle<float> area, juce::Path& outline,
-                                std::vector<float>& columnTop, std::vector<float>& columnBottom)
+                                std::vector<float>& columnTop, std::vector<float>& columnBottom, float gainScale)
     {
         outline.clear();
         const int n = in.size();
@@ -189,6 +190,8 @@ namespace waveform
 
                 for (int i = (int) (x0 * mod::kTableSize) + 1; (float) i < x1 * mod::kTableSize; ++i)
                     g = juce::jmax (g, levelTable->v[(size_t) i]);
+
+                g *= gainScale;
             }
 
             toPixels (in.min[(size_t) k] * g, in.max[(size_t) k] * g, midY, halfH,

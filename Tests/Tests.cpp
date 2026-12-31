@@ -7,6 +7,7 @@
 
 #include "PerfMonitor.h"
 #include "PluginProcessor.h"
+#include "LayerPage.h"
 #include "PluginEditor.h"
 #include "Region.h"
 #include "SampleLibrary.h"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <set>
 #include <thread>
 
 static int failures = 0, checks = 0;
@@ -794,8 +796,10 @@ int main()
         p.releasePlay();
         CHECK (buf.getMagnitude (0, 512) > 0.0f, "a long fast burst keeps sounding");
 
+        p.setBurstMs (1);
+        CHECK (p.getBurstMs() == 30, "shortest rate is 30 ms");
         p.setBurstMs (999);
-        CHECK (p.getBurstMs() == 250, "rate is limited to 20..250 ms");
+        CHECK (p.getBurstMs() == 400, "longest rate is 400 ms");
         p.setBurstMs (40); p.setTailOnRelease (true);
         p.getLibrary (tail).setDelay (0, 33.0f, true);
         juce::MemoryBlock state; p.getStateInformation (state);
@@ -958,6 +962,88 @@ int main()
         file.deleteFile();
         juce::FileOutputStream out (file);
         juce::PNGImageFormat().writeImageToStream (shown->createComponentSnapshot (shown->getLocalBounds()), out);
+    }
+
+    std::printf ("[random view] the views show what the shot played\n");
+    {
+        perf::Monitor pm; SampleLibrary lib (pm); LayerParams lp (pm); SamplerEngine eng (lib, lp, pm);
+        CHECK (loadAll (lib, { p3 }), "loaded");
+        pm.prepare (48000.0); eng.prepare (48000.0);
+        auto play = [&] { eng.reset(); return run (eng, 12288, 512, [] (int b, juce::MidiBuffer& m) { if (b == 0) m.addEvent (noteOn (60, 127), 0); }); };
+        auto peak = [] (const Out& o) { float p = 0.0f; for (auto v : o.L) p = juce::jmax (p, std::abs (v)); return p; };
+        auto length = [] (const Out& o) { int n = (int) o.L.size(); while (n > 0 && o.L[(size_t) n - 1] == 0.0f) --n; return n; };
+        const auto plain = play();
+        CHECK (eng.getLastShot() == 0, "nothing is published while the random options are off");
+        lp.level.setRandomRange (6.0f); lp.speed.setRandomRange (7.0f);
+        eng.setPlayOptions (false, true, true);
+        bool matches = true;
+        for (int i = 0; i < 100; ++i)
+        {
+            const auto o = play();
+            const auto shot = SamplerEngine::unpackShot (eng.getLastShot());
+            matches = matches && shot.valid && shot.slot == 0
+                   && std::abs (juce::Decibels::gainToDecibels (peak (o) / peak (plain)) - shot.levelDb) < 0.15f
+                   && std::abs ((float) length (o) * std::pow (2.0f, shot.semitones / 12.0f) / (float) length (plain) - 1.0f) < 0.005f;
+        }
+        CHECK (matches, "published level and pitch are the ones heard");
+
+        const auto s = lib.getSample (0);
+        waveform::TimelineColumns a, b;
+        mod::EnvTable env; env.v.fill (1.0f);
+        waveform::buildTimelineColumns (*s, 0, 5000, 200.0, 400.0, 1.0, &env, a);
+        waveform::buildTimelineColumns (*s, 0, 5000, 200.0, 400.0, 1.0, &env, b, 2.0);
+        CHECK (std::abs (a.size() - 2 * b.size()) <= 2, "shot pitch also applies to a speed envelope");
+    }
+    {
+        SamplerProcessor p;
+        p.getLibrary (0).addFiles ({ p3 });
+        CHECK (pumpUntil ([&] { return p.getLibrary (0).getNumLoaded() == 1; }), "first file");
+        p.getLibrary (0).addFiles ({ p1 });
+        CHECK (pumpUntil ([&] { return p.getLibrary (0).getNumLoaded() == 2; }), "second file");
+        p.getLibrary (0).setSelected (0);
+        p.prepareToPlay (48000.0, 512);
+        p.getLayer (0).level.setRandomRange (12.0f);
+        p.setRandomSample (true); p.setRandomMod (true);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        ed->setSize (1200, 860);
+        LayerPage* page = nullptr; TimelineView* tl = nullptr;
+        for (auto* c : ed->getChildren())
+        {
+            if (auto* l = dynamic_cast<LayerPage*> (c)) if (page == nullptr) page = l;
+            if (auto* t = dynamic_cast<TimelineView*> (c)) tl = t;
+        }
+        CHECK (page != nullptr && tl != nullptr, "found cell 1 and the timeline");
+        if (page != nullptr && tl != nullptr)
+        {
+            auto shotImage = [] (juce::Component& c) { return c.createComponentSnapshot (c.getLocalBounds()); };
+            auto differs = [] (const juce::Image& x, const juce::Image& y)
+            {
+                for (int yy = 0; yy < x.getHeight(); ++yy)
+                    for (int xx = 0; xx < x.getWidth(); ++xx)
+                        if (x.getPixelAt (xx, yy) != y.getPixelAt (xx, yy)) return true;
+                return false;
+            };
+            const auto cellBefore = shotImage (*page), timelineBefore = shotImage (*tl);
+            juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer none;
+            std::set<int> shown;
+            for (int i = 0; i < 6; ++i)
+            {
+                p.triggerFromGui(); p.processBlock (buf, none);
+                const int slot = SamplerEngine::unpackShot (p.getEngine (0).getLastShot()).slot;
+                CHECK (pumpUntil ([&] { return page->isShowingShot() && page->getShownSlot() == slot; }), "the cell follows the shot");
+                shown.insert (page->getShownSlot());
+            }
+            CHECK (shown.size() == 2 && p.getLibrary (0).getSelected() == 0, "both files shown; the selection itself is untouched");
+            CHECK (differs (cellBefore, shotImage (*page)) && differs (timelineBefore, shotImage (*tl)), "both views redrawn");
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("editor3.png");
+            file.deleteFile();
+            { juce::FileOutputStream out (file); juce::PNGImageFormat().writeImageToStream (shotImage (*ed), out); }
+
+            for (auto id : { "randomSample", "randomMod" })
+                for (auto* c : ed->getChildren())
+                    if (c->getComponentID() == id) dynamic_cast<juce::Button*> (c)->setToggleState (false, juce::dontSendNotification), dynamic_cast<juce::Button*> (c)->onClick();
+            CHECK (! page->isShowingShot() && page->getShownSlot() == 0 && ! differs (timelineBefore, shotImage (*tl)), "toggles off: back to the selected file");
+        }
     }
 
     std::printf ("[library] closing while files are still loading\n");

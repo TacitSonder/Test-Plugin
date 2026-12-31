@@ -15,11 +15,12 @@ plays the one selected in its dropdown.
 * **Randomise:** **Random sample** picks any loaded file of each cell on every play (never the same
   twice in a row). **Random lvl/speed** varies each play within the **RND** bar under each knob (drag
   sideways; double-click = off): LEVEL in +/- dB, SPEED in +/- semitones, around the knob or envelope.
-  Burst shots each get new values. The waveforms show the un-randomised values and the selected file.
+  Burst shots each get new values. With either on, the cell and timeline waveforms show the latest
+  shot (file, level, pitch); hover a cell's waveform to see and edit the selected file again.
 * **Drop files** on a cell (several at once is fine). Formats: WAV, AIFF, FLAC, OGG, MP3 (Windows
   also reads other Windows Media formats).
 * **One shot / Burst:** in **Burst**, holding Play (or a MIDI note) retriggers every cell each
-  **RATE** ms (20 to 250); letting go stops the retriggering, and sounds already started ring out.
+  **RATE** ms (30 to 400); letting go stops the retriggering, and sounds already started ring out.
 * **TAIL fires on release** (shown on the TAIL tab): off, TAIL triggers like the other tabs; on, it
   plays once when Play / the last held note is released. Its delays then count from the release.
 * **Dropdown** lists the loaded files; selecting one switches the waveform and the file that plays.

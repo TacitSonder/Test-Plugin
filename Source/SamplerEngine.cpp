@@ -77,25 +77,34 @@ void SamplerEngine::dropStaleVoices() noexcept
 }
 
 // The selected file, or (random mode) any loaded one, not the same one twice in a row.
-const SampleData* SamplerEngine::chooseSample() noexcept
+const SampleData* SamplerEngine::chooseSample (int& slot) noexcept
 {
-    if (! randomSample)
-        return library.getForAudio (library.getSelectedForAudio());
+    slot = library.getSelectedForAudio();
 
-    const SampleData* loaded[SampleLibrary::kMaxSamples];
+    if (! randomSample)
+        return library.getForAudio (slot);
+
+    int candidates[SampleLibrary::kMaxSamples];
     int n = 0;
 
     for (int i = 0; i < SampleLibrary::kMaxSamples; ++i)
         if (const auto* s = library.getForAudio (i))
             if (s != lastRandom)
-                loaded[n++] = s;
+                candidates[n++] = i;
 
-    if (n > 0)
-        lastRandom = loaded[random.nextInt (n)];
-    else
-        lastRandom = library.getForAudio (0);      // only one file (or none)
+    slot = n > 0 ? candidates[random.nextInt (n)] : 0;        // n == 0: only one file (or none)
+    return lastRandom = library.getForAudio (slot);
+}
 
-    return lastRandom;
+// bit 63: valid | 32..39: slot | 16..31: level, 0.01 dB | 0..15: pitch, 0.01 semitones
+SamplerEngine::Shot SamplerEngine::unpackShot (juce::uint64 v) noexcept
+{
+    Shot shot;
+    shot.valid = (v >> 63) != 0;
+    shot.slot = (int) ((v >> 32) & 0xff);
+    shot.levelDb = (float) (juce::int16) (juce::uint16) (v >> 16) * 0.01f;
+    shot.semitones = (float) (juce::int16) (juce::uint16) v * 0.01f;
+    return shot;
 }
 
 void SamplerEngine::fadeOutStolen (const Voice& v, float* left, float* right, int offset, int room) noexcept
@@ -121,7 +130,8 @@ void SamplerEngine::fadeOutStolen (const Voice& v, float* left, float* right, in
 
 void SamplerEngine::startVoice (int velocity, float* left, float* right, int offset, int room) noexcept
 {
-    const SampleData* s = chooseSample();
+    int slot = 0;
+    const SampleData* s = chooseSample (slot);
 
     if (s == nullptr || s->numFrames <= 0)
         return;
@@ -157,14 +167,21 @@ void SamplerEngine::startVoice (int velocity, float* left, float* right, int off
 
     double baseInc = s->sampleRate / hostSampleRate;
     float gain = (float) velocity * (1.0f / 127.0f);
+    float levelDb = 0.0f, pitch = 0.0f;                  // this shot's random offsets
 
     if (randomMod)          // folded into the voice's constants: no cost while it plays
     {
         if (const float db = params.level.getRandomRange(); db > 0.0f)
-            gain *= std::pow (10.0f, (2.0f * random.nextFloat() - 1.0f) * db * 0.05f);
+        {
+            levelDb = (2.0f * random.nextFloat() - 1.0f) * db;
+            gain *= std::pow (10.0f, levelDb * 0.05f);
+        }
 
         if (const float semitones = params.speed.getRandomRange(); semitones > 0.0f)
-            baseInc *= std::pow (2.0, (2.0 * random.nextDouble() - 1.0) * (double) semitones / 12.0);
+        {
+            pitch = (2.0f * random.nextFloat() - 1.0f) * semitones;
+            baseInc *= std::pow (2.0, (double) pitch / 12.0);
+        }
     }
 
     const double step = baseInc * bm.speedAt (0.0);                      // fade length follows the starting speed
@@ -186,6 +203,12 @@ void SamplerEngine::startVoice (int velocity, float* left, float* right, int off
     target->invFade      = fadeSrc > 0.0 ? 1.0 / fadeSrc : 0.0;
     target->baseInc      = baseInc;
     target->gain         = gain;
+
+    if (randomSample || randomMod)
+    {
+        const auto q = [] (float x) { return (juce::uint64) (juce::uint16) (juce::int16) juce::roundToInt (x * 100.0f); };
+        lastShot.store ((1ull << 63) | ((juce::uint64) slot << 32) | (q (levelDb) << 16) | q (pitch), std::memory_order_relaxed);
+    }
     target->delay        = (int) std::lround ((double) s->delayMs.load (std::memory_order_relaxed) * 0.001 * hostSampleRate);
     target->age          = ++ageCounter;
 }

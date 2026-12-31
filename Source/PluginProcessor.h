@@ -41,6 +41,7 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     // used by the editor (layer 0 is the default, so single-layer code keeps working)
+    SamplerEngine& getEngine (int i) noexcept      { return layers[(size_t) i]->engine; }
     void pressPlay() noexcept;                                        // the "Play" button goes down
     void releasePlay() noexcept       { sequencer.release(); }        // ... and up
     void triggerFromGui() noexcept    { pressPlay(); releasePlay(); } // a click
@@ -56,7 +57,7 @@ public:
     // Bit i = cell i is heard. Mute wins; if anything is soloed only soloed cells / tabs play.
     juce::uint32 getAudibleMask() const noexcept;
 
-    static constexpr int kMinBurstMs = 20, kMaxBurstMs = 250;
+    static constexpr int kMinBurstMs = 30, kMaxBurstMs = 400;
     bool isBurst() const noexcept              { return burst.load(); }
     void setBurst (bool b) noexcept            { burst.store (b); }
     int getBurstMs() const noexcept            { return burstMs.load(); }

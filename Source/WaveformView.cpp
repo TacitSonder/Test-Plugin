@@ -13,20 +13,55 @@ void WaveformView::setSample (std::shared_ptr<const SampleData> newSample)
     if (newSample == sample)
         return;
 
+    if (isZoomed())
+    {
+        zoomedSample = sample.get();
+        zoomedStart = viewStart;
+        zoomedLen = viewLen;
+    }
+
     sample = std::move (newSample);
     viewStart = 0.0;                                            // a new file starts fully zoomed out
     viewLen = sample != nullptr ? (double) sample->numFrames : 0.0;
 
-    if (sample != nullptr)
-        info = sample->name + "   |   " + juce::String (sample->getDurationSeconds(), 2) + " s   |   "
-             + juce::String (sample->sampleRate / 1000.0, 1) + " kHz   |   "
-             + (sample->numChannels == 1 ? "mono" : "stereo");
-    else
-        info = {};
+    if (sample != nullptr && sample.get() == zoomedSample && zoomedStart + zoomedLen <= viewLen)
+    {
+        viewStart = zoomedStart;
+        viewLen = zoomedLen;
+        zoomedSample = nullptr;
+    }
 
-    infoWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (13.0f)), info);
+    updateInfo();
     rebuildPath();
     repaint();
+}
+
+void WaveformView::setVariation (float gain, float speed)
+{
+    if (gain == gainScale && speed == speedScale)
+        return;
+
+    gainScale = gain;
+    speedScale = juce::jmax (0.01f, speed);
+    updateInfo();
+    repaint();
+}
+
+void WaveformView::updateInfo()
+{
+    info = {};
+
+    if (sample != nullptr)
+    {
+        info = sample->name + "   |   " + juce::String (sample->getDurationSeconds() / (double) speedScale, 2) + " s   |   "
+             + juce::String (sample->sampleRate / 1000.0, 1) + " kHz   |   "
+             + (sample->numChannels == 1 ? "mono" : "stereo");
+
+        if (gainScale != 1.0f || speedScale != 1.0f)         // first, so it is never the part cut off
+            info = "x" + juce::String (speedScale, 2) + "  " + juce::String (juce::Decibels::gainToDecibels (gainScale), 1) + " dB   |   " + info;
+    }
+
+    infoWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (13.0f)), info);
 }
 
 void WaveformView::setDropHighlight (bool shouldHighlight)
@@ -114,5 +149,15 @@ void WaveformView::paint (juce::Graphics& g)
     g.drawHorizontalLine ((int) waveArea.getCentreY(), waveArea.getX(), waveArea.getRight());
 
     g.setColour (accent);
-    g.fillPath (path);
+
+    if (gainScale == 1.0f && speedScale == 1.0f)
+    {
+        g.fillPath (path);
+    }
+    else
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (waveArea.toNearestInt());
+        g.fillPath (path, juce::AffineTransform::scale (getStretch(), gainScale, waveArea.getX(), waveArea.getCentreY()));
+    }
 }
