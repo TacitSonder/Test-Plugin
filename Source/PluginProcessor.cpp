@@ -17,8 +17,10 @@ SamplerProcessor::~SamplerProcessor()
         l->library.removeListener (this);
 }
 
-void SamplerProcessor::prepareToPlay (double sampleRate, int)
+void SamplerProcessor::prepareToPlay (double rate, int)
 {
+    sampleRate = rate > 0.0 ? rate : 44100.0;
+    sequencer.reset();
     perfMonitor.prepare (sampleRate);
 
     for (auto& l : layers)
@@ -37,24 +39,31 @@ void SamplerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
     const auto start = perf::Monitor::now();
 
-    // The first layer clears the buffer, every other layer adds its sound on top.
-    int voices = 0;
-    bool first = true;
+    TriggerSequencer::Settings settings;
+    settings.burst = burst.load (std::memory_order_relaxed);
+    settings.intervalSamples = (double) burstMs.load (std::memory_order_relaxed) * 0.001 * sampleRate;
+    settings.tailOnRelease = tailOnRelease.load (std::memory_order_relaxed);
 
-    for (auto& l : layers)
+    if (sequencer.process (midi, buffer.getNumSamples(), settings, mainEvents, tailEvents))
+        perfMonitor.record (perf::Id::TriggerLatency, perf::Monitor::now() - pressTicks.load (std::memory_order_relaxed));
+
+    // The first cell clears the buffer, every other cell adds its sound on top.
+    int voices = 0;
+
+    for (int i = 0; i < layercfg::kCount; ++i)
     {
-        l->engine.process (buffer, midi, first);
-        voices += l->engine.getNumActiveVoices();
-        first = false;
+        auto& engine = layers[(size_t) i]->engine;
+        engine.process (buffer, layercfg::tabOf (i) == layercfg::kTailTab ? tailEvents : mainEvents, i == 0);
+        voices += engine.getNumActiveVoices();
     }
 
     perfMonitor.recordAudioBlock (perf::Monitor::now() - start, buffer.getNumSamples(), voices);
 }
 
-void SamplerProcessor::triggerFromGui() noexcept
+void SamplerProcessor::pressPlay() noexcept
 {
-    for (auto& l : layers)
-        l->engine.requestTrigger();
+    pressTicks.store (perf::Monitor::now(), std::memory_order_relaxed);
+    sequencer.press();
 }
 
 juce::AudioProcessorEditor* SamplerProcessor::createEditor()
@@ -77,7 +86,10 @@ void SamplerProcessor::sampleLibraryChanged()
 void SamplerProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     juce::XmlElement xml ("SampleDropState");
-    xml.setAttribute ("version", 2);
+    xml.setAttribute ("version", 3);
+    xml.setAttribute ("burst", burst.load());
+    xml.setAttribute ("burstMs", burstMs.load());
+    xml.setAttribute ("tailOnRelease", tailOnRelease.load());
     xml.setAttribute ("width", editorWidth.load());
     xml.setAttribute ("height", editorHeight.load());
     xml.setAttribute ("scale", scaleMs.load());
@@ -89,7 +101,8 @@ void SamplerProcessor::getStateInformation (juce::MemoryBlock& destData)
         for (size_t i = 0; i < layers.size(); ++i)
         {
             auto* layer = xml.createNewChildElement ("Layer");
-            layer->setAttribute ("index", (int) i);
+            layer->setAttribute ("index", layercfg::tabOf ((int) i));     // index = tab (as in older projects)
+            layer->setAttribute ("cell", layercfg::cellOf ((int) i));
             layer->setAttribute ("selected", stateSelected[i]);
 
             for (const auto& f : stateFiles[i])
@@ -120,16 +133,23 @@ void SamplerProcessor::setStateInformation (const void* data, int sizeInBytes)
     editorWidth.store (xml->getIntAttribute ("width", editorWidth.load()));
     editorHeight.store (xml->getIntAttribute ("height", editorHeight.load()));
     scaleMs.store (juce::jlimit (100, 5000, xml->getIntAttribute ("scale", scaleMs.load())));
-    activeTab.store (juce::jlimit (0, layercfg::kCount - 1, xml->getIntAttribute ("tab", 0)));
+    activeTab.store (juce::jlimit (0, layercfg::kTabs - 1, xml->getIntAttribute ("tab", 0)));
+    setBurst (xml->getBoolAttribute ("burst", false));
+    setBurstMs (xml->getIntAttribute ("burstMs", 100));
+    setTailOnRelease (xml->getBoolAttribute ("tailOnRelease", false));
+    sendChangeMessage();
 
     std::vector<LayerRestore> restore (layers.size());
 
     for (auto* layer : xml->getChildIterator())
     {
-        const int index = layer->getIntAttribute ("index", -1);
+        const int tab = layer->getIntAttribute ("index", -1);
+        const int cell = layer->getIntAttribute ("cell", 0);       // older projects: one cell per tab
 
-        if (! layer->hasTagName ("Layer") || index < 0 || index >= layercfg::kCount)
+        if (! layer->hasTagName ("Layer") || tab < 0 || tab >= layercfg::kTabs || cell < 0 || cell >= layercfg::kCellsPerTab)
             continue;
+
+        const int index = tab * layercfg::kCellsPerTab + cell;
 
         auto& r = restore[(size_t) index];
         r.selected = layer->getIntAttribute ("selected", 0);

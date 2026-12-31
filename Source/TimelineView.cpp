@@ -8,16 +8,9 @@ TimelineView::TimelineView (perf::Monitor& pm) : perfMon (pm)
 
     for (int i = 0; i < layercfg::kCount; ++i)
     {
-        layers[(size_t) i].name = layercfg::kNames[i];
-        layers[(size_t) i].colour = theme::layerColour (i);
+        layers[(size_t) i].name = juce::String (layercfg::kTabNames[layercfg::tabOf (i)]) + " " + juce::String (layercfg::cellOf (i) + 1);
+        layers[(size_t) i].colour = theme::cellColour (layercfg::tabOf (i), layercfg::cellOf (i));
     }
-}
-
-void TimelineView::setLayerStyle (int layer, const juce::String& name, juce::Colour colour)
-{
-    layers[(size_t) layer].name = name;
-    layers[(size_t) layer].colour = colour;
-    repaint();
 }
 
 void TimelineView::setSample (int layer, std::shared_ptr<const SampleData> newSample)
@@ -45,14 +38,27 @@ void TimelineView::setSample (int layer, std::shared_ptr<const SampleData> newSa
     if (regionChanged)
         l.columnsStale = true;
 
+    if (layercfg::tabOf (layer) != activeTab)
+        ghostsStale = true;
+
     repaint();
 }
 
-void TimelineView::setActiveLayer (int layer)
+void TimelineView::setActiveTab (int tab)
 {
-    if (layer != activeLayer)
+    if (tab != activeTab)
     {
-        activeLayer = layer;
+        activeTab = tab;
+        ghostsStale = true;
+        repaint();
+    }
+}
+
+void TimelineView::setTailOnRelease (bool b)
+{
+    if (b != tailOnRelease)
+    {
+        tailOnRelease = b;
         repaint();
     }
 }
@@ -93,7 +99,7 @@ void TimelineView::resized()
 
     rulerArea = b.removeFromTop (20.0f);
 
-    for (int i = layercfg::kCount - 1; i >= 0; --i)          // handle rows at the bottom, layer 0 on top
+    for (int i = layercfg::kCellsPerTab - 1; i >= 0; --i)    // handle rows at the bottom, cell 1 on top
     {
         rows[(size_t) i] = b.removeFromBottom (kRowHeight);
         b.removeFromBottom (kRowGap);
@@ -105,14 +111,14 @@ void TimelineView::resized()
         l.columnsStale = true;
 }
 
-void TimelineView::updateOutline (LayerView& l)
+bool TimelineView::updateOutline (LayerView& l)
 {
     const auto speedRev = l.params != nullptr ? l.params->speed.getRevision() : 0u;
     const auto levelRev = l.params != nullptr ? l.params->level.getRevision() : 0u;
     const bool columnsStale = l.columnsStale || speedRev != l.speedRevision;
 
     if (! columnsStale && levelRev == l.levelRevision)
-        return;
+        return false;
 
     perf::ScopedTimer timer (perfMon, perf::Id::TimelinePath);
 
@@ -122,7 +128,7 @@ void TimelineView::updateOutline (LayerView& l)
     l.path.clear();
 
     if (l.sample == nullptr)
-        return;
+        return true;
 
     const auto* p = l.params;
 
@@ -136,6 +142,37 @@ void TimelineView::updateOutline (LayerView& l)
                                      p != nullptr ? p->level.getAudioValue() : 1.0f,
                                      p != nullptr && p->level.isEnvelopeMode() ? &p->level.getUiTable() : nullptr,
                                      waveArea, l.path, columnTop, columnBottom);
+    return true;
+}
+
+void TimelineView::renderGhosts (float pixelScale)
+{
+    const auto area = waveArea.getSmallestIntegerContainer();
+    const int w = juce::jmax (1, juce::roundToInt ((float) area.getWidth() * pixelScale));
+    const int h = juce::jmax (1, juce::roundToInt ((float) area.getHeight() * pixelScale));
+
+    if (ghosts.getWidth() != w || ghosts.getHeight() != h)
+        ghosts = juce::Image (juce::Image::RGB, w, h, false);
+
+    ghostScale = pixelScale;
+    ghostsStale = false;
+
+    juce::Graphics g (ghosts);
+    g.addTransform (juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY()).scaled (pixelScale));
+    g.fillAll (theme::panel);
+    g.setColour (theme::outline);
+    g.fillRect (waveArea.getX(), waveArea.getCentreY(), waveArea.getWidth(), 1.0f);
+
+    for (int i = 0; i < layercfg::kCount; ++i)
+    {
+        const auto& l = layers[(size_t) i];
+
+        if (layercfg::tabOf (i) != activeTab && ! l.path.isEmpty())
+        {
+            g.setColour (l.colour.withAlpha (0.2f));
+            g.fillPath (l.path, juce::AffineTransform::translation (msToX ((double) l.delayMs) - waveArea.getX(), 0.0f));
+        }
+    }
 }
 
 float TimelineView::thumbX (const LayerView& l) const noexcept
@@ -155,8 +192,14 @@ void TimelineView::paint (juce::Graphics& g)
 
     const auto clip = g.getClipBounds().toFloat();
 
-    for (auto& l : layers)
-        updateOutline (l);
+    for (int i = 0; i < layercfg::kCount; ++i)
+        if (updateOutline (layers[(size_t) i]) && layercfg::tabOf (i) != activeTab)
+            ghostsStale = true;
+
+    const float pixelScale = g.getInternalContext().getPhysicalPixelScaleFactor();
+
+    if (ghostsStale || std::abs (pixelScale - ghostScale) > 1.0e-3f)
+        renderGhosts (pixelScale);
 
     if (clip.intersects (rulerArea))
     {
@@ -193,43 +236,48 @@ void TimelineView::paint (juce::Graphics& g)
     {
         const juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (waveArea.getSmallestIntegerContainer());
-        g.fillAll (theme::panel);
+        // background, centre line and the other tabs, in one blit
+        const auto area = waveArea.getSmallestIntegerContainer();
+        g.drawImage (ghosts, area.toFloat());
 
-        g.setColour (theme::outline);
-        g.fillRect (waveArea.getX(), waveArea.getCentreY(), waveArea.getWidth(), 1.0f);
+        const int first = activeTab * layercfg::kCellsPerTab;
 
-        for (int pass = 0; pass < layercfg::kCount; ++pass)
+        auto drawWave = [&] (const LayerView& l, float alpha)
         {
-            const int i = pass == layercfg::kCount - 1 ? activeLayer : (pass >= activeLayer ? pass + 1 : pass);
-            const auto& l = layers[(size_t) i];
-
             if (! l.path.isEmpty())
             {
-                g.setColour (l.colour.withAlpha (i == activeLayer ? 0.95f : 0.7f));
+                g.setColour (l.colour.withAlpha (alpha));
                 g.fillPath (l.path, juce::AffineTransform::translation (msToX ((double) l.delayMs) - waveArea.getX(), 0.0f));
             }
-        }
+        };
+
+        for (int c = layercfg::kCellsPerTab - 1; c >= 0; --c)  // open tab: cell 1 on top
+            drawWave (layers[(size_t) (first + c)], 0.75f);
 
         g.setColour (juce::Colours::white.withAlpha (0.9f));              // trigger moment (t = 0)
         g.fillRect (waveArea.getX(), waveArea.getY(), 1.5f, waveArea.getHeight());
 
-        // legend: a coloured chip per layer, bottom left
+        // legend: a chip per cell of the open tab, bottom left
         g.setFont (juce::FontOptions (11.0f));
-        for (int i = 0; i < layercfg::kCount; ++i)
+        for (int c = 0; c < layercfg::kCellsPerTab; ++c)
         {
-            const auto chip = juce::Rectangle<float> (waveArea.getX() + 6.0f, waveArea.getBottom() - (float) (layercfg::kCount - i) * 17.0f - 2.0f, 60.0f, 15.0f);
-            g.setColour (layers[(size_t) i].colour.withAlpha (i == activeLayer ? 1.0f : 0.75f));
+            const auto& l = layers[(size_t) (first + c)];
+            const auto chip = juce::Rectangle<float> (waveArea.getX() + 6.0f + (float) c * 66.0f, waveArea.getBottom() - 17.0f, 62.0f, 15.0f);
+            g.setColour (l.colour);
             g.fillRoundedRectangle (chip, 4.0f);
-            g.setColour (theme::textOn (layers[(size_t) i].colour));
-            g.drawText (layers[(size_t) i].name, chip, juce::Justification::centred, false);
+            g.setColour (theme::textOn (l.colour));
+            g.drawText (l.name, chip, juce::Justification::centred, false);
         }
     }
 
-    // one delay handle per layer
-    for (int i = 0; i < layercfg::kCount; ++i)
+    // one delay handle per cell of the open tab
+    const bool afterRelease = tailOnRelease && activeTab == layercfg::kTailTab;
+
+    for (int c = 0; c < layercfg::kCellsPerTab; ++c)
     {
+        const int i = activeTab * layercfg::kCellsPerTab + c;
         const auto& l = layers[(size_t) i];
-        const auto& row = rows[(size_t) i];
+        const auto& row = rows[(size_t) c];
 
         g.setColour (theme::background);
         g.fillRoundedRectangle (row, 7.0f);
@@ -239,14 +287,15 @@ void TimelineView::paint (juce::Graphics& g)
         if (l.sample != nullptr)
         {
             const float tx = thumbX (l);
-            g.setColour (dragLayer == i || i == activeLayer ? l.colour : l.colour.withAlpha (0.7f));
+            g.setColour (l.colour);
             g.fillRoundedRectangle (juce::Rectangle<float> (tx, row.getY(), kThumbWidth, row.getHeight()).reduced (1.0f), 6.0f);
 
             g.setColour (theme::subtle);
             g.setFont (juce::FontOptions (12.0f));
-            const juce::String text (l.name + "  delay " + juce::String (juce::roundToInt (l.delayMs)) + " ms");
-            const bool right = tx + kThumbWidth + 150.0f < row.getRight();
-            g.drawText (text, juce::Rectangle<float> (right ? tx + kThumbWidth + 6.0f : tx - 156.0f, row.getY(), 150.0f, row.getHeight()),
+            const juce::String text (l.name + "  delay " + juce::String (juce::roundToInt (l.delayMs)) + " ms"
+                                     + (afterRelease ? " after release" : ""));
+            const bool right = tx + kThumbWidth + 220.0f < row.getRight();
+            g.drawText (text, juce::Rectangle<float> (right ? tx + kThumbWidth + 6.0f : tx - 226.0f, row.getY(), 220.0f, row.getHeight()),
                         right ? juce::Justification::centredLeft : juce::Justification::centredRight, false);
         }
     }
@@ -255,9 +304,12 @@ void TimelineView::paint (juce::Graphics& g)
 // ---- mouse --------------------------------------------------------------------
 int TimelineView::rowAt (juce::Point<float> p) const noexcept
 {
-    for (int i = 0; i < layercfg::kCount; ++i)
-        if (layers[(size_t) i].sample != nullptr && rows[(size_t) i].expanded (0.0f, 2.0f).contains (p))
+    for (int c = 0; c < layercfg::kCellsPerTab; ++c)
+    {
+        const int i = activeTab * layercfg::kCellsPerTab + c;
+        if (layers[(size_t) i].sample != nullptr && rows[(size_t) c].expanded (0.0f, 2.0f).contains (p))
             return i;
+    }
 
     return -1;
 }

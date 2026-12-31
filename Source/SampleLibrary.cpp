@@ -43,6 +43,23 @@ namespace
     }
 }
 
+struct SampleLibrary::LoaderPool
+{
+    juce::ThreadPool threads { juce::ThreadPoolOptions{}
+                                   .withThreadName ("SampleDrop loader")
+                                   .withNumberOfThreads (juce::jlimit (1, 4, juce::SystemStats::getNumCpus() / 2))
+                                   .withDesiredThreadPriority (juce::Thread::Priority::low) };
+};
+
+struct SampleLibrary::LoadJob : public juce::ThreadPoolJob
+{
+    LoadJob (SampleLibrary& o, std::shared_ptr<LoadTask> t) : juce::ThreadPoolJob ("load"), owner (o), task (std::move (t)) {}
+    JobStatus runJob() override   { owner.runLoad (*task); return jobHasFinished; }
+
+    SampleLibrary& owner;
+    std::shared_ptr<LoadTask> task;
+};
+
 // -----------------------------------------------------------------------------
 SampleLibrary::SampleLibrary (perf::Monitor& pm) : perfMon (pm)
 {
@@ -66,18 +83,30 @@ SampleLibrary::~SampleLibrary()
     for (auto& t : pending)
         t->cancelled.store (true);
 
-    pool.reset();            // joins the loader threads (jobs may still call triggerAsyncUpdate)
+    if (pool != nullptr)     // remove / wait for this bank's jobs (they may still call triggerAsyncUpdate)
+    {
+        struct Mine : juce::ThreadPool::JobSelector
+        {
+            const SampleLibrary* library = nullptr;
+            bool isJobSuitable (juce::ThreadPoolJob* job) override
+            {
+                auto* load = dynamic_cast<LoadJob*> (job);
+                return load != nullptr && &load->owner == library;
+            }
+        } mine;
+        mine.library = this;
+        (*pool)->threads.removeAllJobs (true, -1, &mine);
+        pool.reset();
+    }
+
     cancelPendingUpdate();
 }
 
 juce::ThreadPool& SampleLibrary::getPool()
 {
     if (pool == nullptr)
-        pool = std::make_unique<juce::ThreadPool> (juce::ThreadPoolOptions{}
-                    .withThreadName ("SampleDrop loader")
-                    .withNumberOfThreads (juce::jlimit (1, 4, juce::SystemStats::getNumCpus() / 2))
-                    .withDesiredThreadPriority (juce::Thread::Priority::low));
-    return *pool;
+        pool = std::make_unique<juce::SharedResourcePointer<LoaderPool>>();
+    return (*pool)->threads;
 }
 
 // ---- message thread API -----------------------------------------------------
@@ -125,7 +154,7 @@ void SampleLibrary::queueFile (const FileState& fs, QueueCounts& counts)
     task->regionEnd = fs.end;
     task->delayMs = fs.delayMs;
     pending.push_back (task);
-    getPool().addJob ([this, task] { runLoad (*task); });
+    getPool().addJob (new LoadJob (*this, task), true);
     ++counts.queued;
 }
 

@@ -75,7 +75,28 @@ void SamplerEngine::dropStaleVoices() noexcept
             stopVoice (v);
 }
 
-void SamplerEngine::startVoice (int velocity) noexcept
+void SamplerEngine::fadeOutStolen (const Voice& v, float* left, float* right, int offset, int room) noexcept
+{
+    const SampleData& s = *v.sample;
+    const float* srcL = s.audio.getReadPointer (0);
+    const float* srcR = s.numChannels > 1 ? s.audio.getReadPointer (1) : srcL;
+    const double x = (v.pos - v.startPos) * v.invRegion;
+    const double inc = v.baseInc * juce::jmax (0.01, bm.speedAt (x));
+    const int fade = juce::jmin (room, kStealFrames);
+    const int count = juce::jmin (fade, (int) std::ceil ((v.end - v.pos) / inc));
+
+    if (count <= 0)
+        return;
+
+    const float gain = v.gain * (bm.levelTable != nullptr ? bm.levelTable->at (x) : levelPrev + bm.levelSlope * (float) offset);
+
+    if (s.numChannels > 1)
+        renderScalar<true> (srcL, srcR, v.pos, inc, count, gain, -gain / (float) fade, left, right);
+    else
+        renderScalar<false> (srcL, srcR, v.pos, inc, count, gain, -gain / (float) fade, left, right);
+}
+
+void SamplerEngine::startVoice (int velocity, float* left, float* right, int offset, int room) noexcept
 {
     const SampleData* s = library.getForAudio (library.getSelectedForAudio());
 
@@ -95,10 +116,16 @@ void SamplerEngine::startVoice (int velocity) noexcept
 
     if (target == nullptr)
     {
-        target = &voices[0];                       // steal the oldest voice
+        // Steal the oldest voice that is already sounding. One that is still waiting for its delay
+        // is never cut: with a long delay and a fast burst nothing would ever be heard.
         for (auto& v : voices)
-            if (v.age < target->age)
+            if (v.delay == 0 && (target == nullptr || v.age < target->age))
                 target = &v;
+
+        if (target == nullptr)
+            return;
+
+        fadeOutStolen (*target, left, right, offset, room);
     }
     else
     {
@@ -127,25 +154,6 @@ void SamplerEngine::startVoice (int velocity) noexcept
     target->gain         = (float) velocity * (1.0f / 127.0f);
     target->delay        = (int) std::lround ((double) s->delayMs.load (std::memory_order_relaxed) * 0.001 * hostSampleRate);
     target->age          = ++ageCounter;
-}
-
-// Raw MIDI bytes are parsed directly: no MidiMessage objects, no allocation.
-void SamplerEngine::handleMidi (const juce::uint8* data, int numBytes) noexcept
-{
-    if (numBytes < 3)
-        return;
-
-    const int type = data[0] & 0xF0;
-
-    if (type == 0x90 && data[2] > 0)
-    {
-        startVoice (data[2]);
-    }
-    else if (type == 0xB0 && (data[1] == 120 || data[1] == 123))
-    {
-        for (auto& v : voices)
-            stopVoice (v);
-    }
 }
 
 void SamplerEngine::renderVoice (Voice& v, float* left, float* right, int n) noexcept
@@ -249,7 +257,41 @@ void SamplerEngine::renderSegment (float* left, float* right, int numSamples, in
             renderVoice (v, left, right, numSamples);
 }
 
+// Raw MIDI bytes are parsed directly: no MidiMessage objects, no allocation.
 void SamplerEngine::process (juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi, bool clearBuffer) noexcept
+{
+    scratch.size = 0;
+
+    // "Play" requests: start at the top of this block.
+    const auto clicks = triggerCount.load (std::memory_order_acquire);
+
+    if (clicks != lastTriggerCount)
+    {
+        const int toStart = (int) juce::jmin ((juce::uint32) 4, clicks - lastTriggerCount);
+        lastTriggerCount = clicks;
+        perfMon.record (perf::Id::TriggerLatency, perf::Monitor::now() - triggerTicks.load (std::memory_order_relaxed));
+
+        for (int i = 0; i < toStart; ++i)
+            scratch.add (0, kGuiVelocity);
+    }
+
+    for (const auto meta : midi)
+    {
+        if (meta.numBytes < 3)
+            continue;
+
+        const int type = meta.data[0] & 0xF0;
+
+        if (type == 0x90 && meta.data[2] > 0)
+            scratch.add (meta.samplePosition, meta.data[2]);
+        else if (type == 0xB0 && (meta.data[1] == 120 || meta.data[1] == 123))
+            scratch.add (meta.samplePosition, 0);
+    }
+
+    process (buffer, scratch, clearBuffer);
+}
+
+void SamplerEngine::process (juce::AudioBuffer<float>& buffer, const TriggerList& list, bool clearBuffer) noexcept
 {
     library.beginAudioBlock();        // must be first: lets the library know a new block started
 
@@ -273,27 +315,15 @@ void SamplerEngine::process (juce::AudioBuffer<float>& buffer, const juce::MidiB
     float* const left  = buffer.getWritePointer (0);
     float* const right = buffer.getWritePointer (1);
 
-    // "Play" button clicks from the GUI: start at the top of this block.
-    const auto clicks = triggerCount.load (std::memory_order_acquire);
-
-    if (clicks != lastTriggerCount)
-    {
-        const int toStart = (int) juce::jmin ((juce::uint32) 4, clicks - lastTriggerCount);
-        lastTriggerCount = clicks;
-        perfMon.record (perf::Id::TriggerLatency, perf::Monitor::now() - triggerTicks.load (std::memory_order_relaxed));
-
-        for (int i = 0; i < toStart; ++i)
-            startVoice (kGuiVelocity);
-    }
-
-    juce::int64 midiTicks = 0, renderTicks = 0;
-    bool hadMidi = false, rendered = false;
+    juce::int64 eventTicks = 0, renderTicks = 0;
+    bool rendered = false;
     int pos = 0;
 
-    // Split the block at each MIDI event so notes start sample-accurately.
-    for (const auto meta : midi)
+    // Split the block at each event so notes start sample-accurately.
+    for (int i = 0; i < list.size; ++i)
     {
-        const int eventPos = juce::jlimit (pos, numSamples, meta.samplePosition);
+        const auto event = list.events[(size_t) i];
+        const int eventPos = juce::jlimit (pos, numSamples, event.offset);
 
         if (eventPos > pos && activeVoices > 0)
         {
@@ -305,9 +335,14 @@ void SamplerEngine::process (juce::AudioBuffer<float>& buffer, const juce::MidiB
         pos = eventPos;
 
         const auto t = perf::Monitor::now();
-        handleMidi (meta.data, meta.numBytes);
-        midiTicks += perf::Monitor::now() - t;
-        hadMidi = true;
+
+        if (event.velocity > 0)
+            startVoice (event.velocity, left + pos, right + pos, pos, numSamples - pos);
+        else
+            for (auto& v : voices)
+                stopVoice (v);
+
+        eventTicks += perf::Monitor::now() - t;
     }
 
     if (pos < numSamples && activeVoices > 0)
@@ -320,6 +355,6 @@ void SamplerEngine::process (juce::AudioBuffer<float>& buffer, const juce::MidiB
 
     levelPrev = levelNow;
 
-    if (hadMidi)  perfMon.record (perf::Id::Midi, midiTicks);
-    if (rendered) perfMon.record (perf::Id::VoiceRender, renderTicks);
+    if (list.size > 0)  perfMon.record (perf::Id::Midi, eventTicks);
+    if (rendered)       perfMon.record (perf::Id::VoiceRender, renderTicks);
 }

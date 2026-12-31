@@ -13,8 +13,9 @@
 #include <memory>
 #include <vector>
 
-// Time-axis preview of what plays when a note is triggered, for ALL layers at once:
-//   ruler (ms)  /  every layer's waveform in its own colour  /  one delay handle per layer
+// Time-axis preview of what plays when a note is triggered, for all cells at once:
+//   ruler (ms)  /  the open tab's waveforms in their colours, the other tabs faint behind them
+//   /  one delay handle per cell of the open tab
 // x = 0 is the trigger moment; the width spans `scaleMs`. Dragging a layer's handle delays that
 // layer (its waveform slides along the ruler). This panel stays put when the tab changes.
 //
@@ -25,6 +26,7 @@
 // The audio is read again only when the file, region, scale, size or SPEED changes; a LEVEL
 // change just rescales the cached columns. Dragging a handle only repaints the waveform + handle strip (the outline is translated)
 // and writes one atomic per step.
+// The other tabs' outlines are cached in an image: editing the open tab doesn't repaint them.
 class TimelineView : public juce::Component
 {
 public:
@@ -33,15 +35,15 @@ public:
     // Called while dragging (committed = false) and on release (committed = true).
     std::function<void (int layer, float delayMs, bool committed)> onDelayChanged;
 
-    void setLayerStyle (int layer, const juce::String& name, juce::Colour colour);
     void setSample (int layer, std::shared_ptr<const SampleData> newSample);   // also re-reads region + delay
-    void setActiveLayer (int layer);                                           // drawn on top
+    void setActiveTab (int tab);                                               // its cells get the handles
+    void setTailOnRelease (bool);                                              // tail tab: t = 0 is the release
     void setModulationSource (int layer, const LayerParams&);                  // must outlive this view
     void modulationChanged (int layer);                                        // SPEED or LEVEL was edited
     void setScaleMs (int ms);
 
-    // Height this panel needs for its rows (ruler + minimum waveform + one handle row per layer).
-    static int getMinimumHeight() noexcept { return 130 + layercfg::kCount * (int) (kRowHeight + kRowGap); }
+    // Height this panel needs for its rows (ruler + minimum waveform + one handle row per cell).
+    static int getMinimumHeight() noexcept { return 130 + layercfg::kCellsPerTab * (int) (kRowHeight + kRowGap); }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -68,7 +70,8 @@ private:
         juce::uint32 speedRevision = 0, levelRevision = 0;   // what columns / path were built from
     };
 
-    void updateOutline (LayerView&);                // rebuilds only what is stale
+    bool updateOutline (LayerView&);                // rebuilds only what is stale; true if it did
+    void renderGhosts (float pixelScale);           // the other tabs, drawn once into an image
     void dragTo (float mouseX);
     int rowAt (juce::Point<float> p) const noexcept;
     float msToX (double ms) const noexcept { return waveArea.getX() + (float) (ms / (double) scaleMs) * waveArea.getWidth(); }
@@ -77,13 +80,17 @@ private:
 
     perf::Monitor& perfMon;
     std::array<LayerView, (size_t) layercfg::kCount> layers;
-    std::array<juce::Rectangle<float>, (size_t) layercfg::kCount> rows;
+    std::array<juce::Rectangle<float>, (size_t) layercfg::kCellsPerTab> rows;
     juce::Rectangle<float> rulerArea, waveArea;
     std::vector<float> columnTop, columnBottom;   // scratch, reused
 
     int scaleMs = 1000;
-    int activeLayer = 0;
-    int dragLayer = -1;
+    int activeTab = 0;
+    bool tailOnRelease = false;
+    juce::Image ghosts;                            // background + faint outlines of the other tabs
+    float ghostScale = 0.0f;
+    bool ghostsStale = true;
+    int dragLayer = -1;                            // cell index
     float grabOffset = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TimelineView)

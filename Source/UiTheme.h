@@ -21,6 +21,19 @@ namespace theme
         return colours[layer % 4];
     }
 
+    // The cells of a tab are shades of the tab's colour.
+    inline juce::Colour cellColour (int tab, int cell)
+    {
+        const auto base = layerColour (tab);
+        switch (cell)
+        {
+            case 1:  return base.brighter (0.7f);
+            case 2:  return base.darker (0.3f);
+            case 3:  return base.withRotatedHue (0.08f);
+            default: return base;
+        }
+    }
+
     inline juce::Colour textOn (juce::Colour fill)      // black or white, whichever reads better
     {
         return fill.getPerceivedBrightness() > 0.55f ? juce::Colours::black.withAlpha (0.8f) : juce::Colours::white;

@@ -104,29 +104,66 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
     setOpaque (true);
     setWantsKeyboardFocus (true);
 
+    for (int t = 0; t < layercfg::kTabs; ++t)
+        tabs.addTab (layercfg::kTabNames[t], theme::layerColour (t), -1);
+
     for (int i = 0; i < layercfg::kCount; ++i)
     {
-        tabs.addTab (layercfg::kNames[i], theme::layerColour (i), -1);
-
         pages[(size_t) i] = std::make_unique<LayerPage> (processor, i);
-        pages[(size_t) i]->onSelectedSampleChanged = [this] (int layer, std::shared_ptr<const SampleData> s) { timeline.setSample (layer, std::move (s)); };
+        pages[(size_t) i]->onSelectedSampleChanged = [this] (int cell, std::shared_ptr<const SampleData> s) { timeline.setSample (cell, std::move (s)); };
         pages[(size_t) i]->onStatusChanged = [this] { repaint (statusArea); };
-        pages[(size_t) i]->onModulationChanged = [this] (int layer) { timeline.modulationChanged (layer); };
+        pages[(size_t) i]->onModulationChanged = [this] (int cell) { timeline.modulationChanged (cell); };
         addChildComponent (*pages[(size_t) i]);
 
-        timeline.setLayerStyle (i, layercfg::kNames[i], theme::layerColour (i));
         timeline.setModulationSource (i, processor.getLayer (i));
         timeline.setSample (i, processor.getLibrary (i).getSample (processor.getLibrary (i).getSelected()));
     }
 
-    tabs.onChange = [this] (int layer) { setActiveLayer (layer); };
+    tabs.onChange = [this] (int tab) { setActiveTab (tab); };
     addAndMakeVisible (tabs);
 
     playButton.setComponentID ("playButton");
-    playButton.setTooltip ("Plays every layer (MIDI note 60, middle C)");
-    playButton.setTriggeredOnMouseDown (true);          // fire on press, not on release
-    playButton.onClick = [this] { processor.triggerFromGui(); };
+    playButton.setTooltip ("Plays every cell (like MIDI note 60). Hold it in burst mode.");
+    playButton.onPress = [this] { processor.pressPlay(); };
+    playButton.onRelease = [this] { processor.releasePlay(); };
     addAndMakeVisible (playButton);
+
+    for (auto* b : { &oneShotButton, &burstButton })
+    {
+        b->setClickingTogglesState (true);
+        b->setRadioGroupId (1);
+        addAndMakeVisible (b);
+    }
+    oneShotButton.setConnectedEdges (juce::Button::ConnectedOnRight);
+    burstButton.setConnectedEdges (juce::Button::ConnectedOnLeft);
+    burstButton.setComponentID ("burstButton");
+    burstButton.onStateChange = [this]
+    {
+        processor.setBurst (burstButton.getToggleState());
+        rateSlider.setEnabled (burstButton.getToggleState());
+    };
+
+    rateSlider.setComponentID ("rateSlider");
+    rateSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    rateSlider.setRange (SamplerProcessor::kMinBurstMs, SamplerProcessor::kMaxBurstMs, 1.0);
+    rateSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 62, 22);
+    rateSlider.setTextValueSuffix (" ms");
+    rateSlider.setDoubleClickReturnValue (true, 100.0);
+    rateSlider.onValueChange = [this] { processor.setBurstMs ((int) rateSlider.getValue()); };
+    addAndMakeVisible (rateSlider);
+
+    tailToggle.setComponentID ("tailToggle");
+    tailToggle.setTooltip ("Off: TAIL triggers with the other tabs. On: once, when Play / the note is released.");
+    tailToggle.onClick = [this]
+    {
+        processor.setTailOnRelease (tailToggle.getToggleState());
+        timeline.setTailOnRelease (tailToggle.getToggleState());
+    };
+    addChildComponent (tailToggle);
+
+    refreshPlayControls();
+    processor.addChangeListener (this);
+    addMouseListener (this, true);            // to see clicks inside the cells
 
     timeline.onDelayChanged = [this] (int layer, float ms, bool committed)
     {
@@ -168,29 +205,69 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
     const int savedWidth = processor.getEditorWidth(), savedHeight = processor.getEditorHeight();
 
     setResizable (true, true);
-    setResizeLimits (580, 560, 2400, 1800);
+    setResizeLimits (900, 680, 2400, 1800);
     setSize (savedWidth, savedHeight);
 
-    activeLayer = juce::jlimit (0, layercfg::kCount - 1, processor.getActiveTab());
-    tabs.setCurrentTabIndex (activeLayer, false);
-    setActiveLayer (activeLayer);
+    activeTab = juce::jlimit (0, layercfg::kTabs - 1, processor.getActiveTab());
+    tabs.setCurrentTabIndex (activeTab, false);
+    setActiveTab (activeTab);
 }
 
 SamplerEditor::~SamplerEditor()
 {
+    processor.releasePlay();                  // never leave a burst running
+    processor.removeChangeListener (this);
     setLookAndFeel (nullptr);
 }
 
-void SamplerEditor::setActiveLayer (int layer)
+void SamplerEditor::refreshPlayControls()
 {
-    activeLayer = juce::jlimit (0, layercfg::kCount - 1, layer);
-    processor.setActiveTab (activeLayer);
+    const bool burst = processor.isBurst();
+    (burst ? burstButton : oneShotButton).setToggleState (true, juce::dontSendNotification);
+    rateSlider.setValue (processor.getBurstMs(), juce::dontSendNotification);
+    rateSlider.setEnabled (burst);
+    tailToggle.setToggleState (processor.isTailOnRelease(), juce::dontSendNotification);
+    timeline.setTailOnRelease (processor.isTailOnRelease());
+}
+
+void SamplerEditor::changeListenerCallback (juce::ChangeBroadcaster*) { refreshPlayControls(); }
+
+void SamplerEditor::setActiveTab (int tab)
+{
+    activeTab = juce::jlimit (0, layercfg::kTabs - 1, tab);
+    processor.setActiveTab (activeTab);
 
     for (int i = 0; i < layercfg::kCount; ++i)
-        pages[(size_t) i]->setVisible (i == activeLayer);
+        pages[(size_t) i]->setVisible (layercfg::tabOf (i) == activeTab);
 
-    timeline.setActiveLayer (activeLayer);
+    tailToggle.setVisible (activeTab == layercfg::kTailTab);
+    timeline.setActiveTab (activeTab);
+    focusCell (activeTab * layercfg::kCellsPerTab);
+}
+
+void SamplerEditor::focusCell (int index)
+{
+    focusedPage().setFocused (false);
+    focusedCell = index;
+    focusedPage().setFocused (true);
     repaint (statusArea);
+}
+
+int SamplerEditor::cellAt (juce::Point<int> p) const noexcept
+{
+    for (int i = 0; i < layercfg::kCount; ++i)
+        if (pages[(size_t) i]->isVisible() && pages[(size_t) i]->getBounds().contains (p))
+            return i;
+
+    return -1;
+}
+
+void SamplerEditor::mouseDown (const juce::MouseEvent& e)
+{
+    const int cell = cellAt (e.getEventRelativeTo (this).getPosition());
+
+    if (cell >= 0)
+        focusCell (cell);
 }
 
 // ---- layout -----------------------------------------------------------------
@@ -218,6 +295,16 @@ void SamplerEditor::resized()
     top.removeFromRight (gap);
     tabs.setBounds (top);
 
+    // second row: how Play / notes trigger
+    r.removeFromTop (gap);
+    auto modeRow = r.removeFromTop (juce::jlimit (24, 30, h / 30));
+    oneShotButton.setBounds (modeRow.removeFromLeft (84));
+    burstButton.setBounds (modeRow.removeFromLeft (84));
+    modeRow.removeFromLeft (pad);
+    rateLabelArea = modeRow.removeFromLeft (44);
+    rateSlider.setBounds (modeRow.removeFromLeft (300));
+    tailToggle.setBounds (modeRow.removeFromRight (200));
+
     r.removeFromTop (gap);
     statusArea = r.removeFromBottom (statusH);
     r.removeFromBottom (gap / 2);
@@ -229,12 +316,18 @@ void SamplerEditor::resized()
     scaleSlider.setBounds (scaleRow.removeFromLeft (juce::jmin (scaleRow.getWidth(), 420)));
     r.removeFromBottom (gap / 2);
 
-    const int timelineH = juce::jmax (TimelineView::getMinimumHeight(), juce::jmin ((int) ((float) r.getHeight() * 0.46f), r.getHeight() - 210));
+    const int timelineH = juce::jmax (TimelineView::getMinimumHeight(), juce::jmin ((int) ((float) r.getHeight() * 0.46f), r.getHeight() - 300));
     timeline.setBounds (r.removeFromBottom (timelineH));
     r.removeFromBottom (gap);
 
-    for (auto& page : pages)
-        page->setBounds (r);
+    // the four cells of a tab, two by two (every tab uses the same places)
+    const int cellW = (r.getWidth() - gap) / 2, cellH = (r.getHeight() - gap) / 2;
+
+    for (int i = 0; i < layercfg::kCount; ++i)
+    {
+        const int c = layercfg::cellOf (i);
+        pages[(size_t) i]->setBounds (r.getX() + (c % 2) * (cellW + gap), r.getY() + (c / 2) * (cellH + gap), cellW, cellH);
+    }
 
     layoutOverlay();
 }
@@ -257,6 +350,7 @@ void SamplerEditor::paint (juce::Graphics& g)
     g.setColour (theme::subtle);
     g.setFont (juce::FontOptions (13.0f));
     g.drawText ("SCALE", scaleLabelArea, juce::Justification::centredLeft, false);
+    g.drawText ("RATE", rateLabelArea, juce::Justification::centredLeft, false);
 
     g.setFont (juce::FontOptions (juce::jlimit (12.0f, 15.0f, (float) statusArea.getHeight() * 0.62f)));
 
@@ -265,19 +359,20 @@ void SamplerEditor::paint (juce::Graphics& g)
     if (area.getWidth() > 640)
     {
         g.setColour (theme::subtle);
-        g.drawText ("Any MIDI note plays every layer", area.removeFromRight (260),
+        g.drawText ("MIDI notes work like Play", area.removeFromRight (260),
                     juce::Justification::centredRight, true);
     }
 
-    g.setColour (activePage().isStatusWarning() ? theme::warning : theme::subtle);
-    g.drawText (juce::String (layercfg::kNames[activeLayer]) + ":  " + activePage().getStatusText(), area,
+    g.setColour (focusedPage().isStatusWarning() ? theme::warning : theme::subtle);
+    g.drawText (juce::String (layercfg::kTabNames[activeTab]) + " " + juce::String (layercfg::cellOf (focusedCell) + 1) + ":  "
+                    + focusedPage().getStatusText(), area,
                 juce::Justification::centredLeft, true);
 }
 
 bool SamplerEditor::keyPressed (const juce::KeyPress& key)
 {
     const auto cmd = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier;
-    auto& library = activePage().getLibrary();
+    auto& library = focusedPage().getLibrary();
 
     if (key == juce::KeyPress ('z', cmd, 0))          { library.undo(); return true; }
     if (key == juce::KeyPress ('y', cmd, 0)
@@ -286,7 +381,7 @@ bool SamplerEditor::keyPressed (const juce::KeyPress& key)
     return false;
 }
 
-// ---- drag and drop (goes to the layer whose tab is showing) ----------------------
+// ---- drag and drop (goes to the cell under the mouse) ----------------------------
 bool SamplerEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
     if (files == lastDragFiles)
@@ -296,7 +391,7 @@ bool SamplerEditor::isInterestedInFileDrag (const juce::StringArray& files)
     lastDragResult = false;
 
     for (const auto& f : files)
-        if (activePage().getLibrary().isSupportedFile (juce::File (f)))
+        if (focusedPage().getLibrary().isSupportedFile (juce::File (f)))
         {
             lastDragResult = true;
             break;
@@ -305,20 +400,35 @@ bool SamplerEditor::isInterestedInFileDrag (const juce::StringArray& files)
     return lastDragResult;
 }
 
-void SamplerEditor::fileDragEnter (const juce::StringArray&, int, int)
+void SamplerEditor::highlightDrop (int index)
 {
-    activePage().setDropHighlight (true);
+    if (index == dropCell)
+        return;
+
+    if (dropCell >= 0)  pages[(size_t) dropCell]->setDropHighlight (false);
+    dropCell = index;
+    if (dropCell >= 0)  pages[(size_t) dropCell]->setDropHighlight (true);
 }
+
+void SamplerEditor::fileDragEnter (const juce::StringArray&, int x, int y)  { highlightDrop (cellAt ({ x, y })); }
+void SamplerEditor::fileDragMove (const juce::StringArray&, int x, int y)   { highlightDrop (cellAt ({ x, y })); }
 
 void SamplerEditor::fileDragExit (const juce::StringArray&)
 {
-    activePage().setDropHighlight (false);
+    highlightDrop (-1);
     lastDragFiles.clear();
 }
 
-void SamplerEditor::filesDropped (const juce::StringArray& files, int, int)
+void SamplerEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
-    activePage().setDropHighlight (false);
+    highlightDrop (-1);
     lastDragFiles.clear();
-    activePage().getLibrary().addFiles (files);
+
+    const int cell = cellAt ({ x, y });
+
+    if (cell >= 0)
+    {
+        focusCell (cell);
+        pages[(size_t) cell]->getLibrary().addFiles (files);
+    }
 }

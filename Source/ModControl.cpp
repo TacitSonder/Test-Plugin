@@ -4,13 +4,13 @@
 void ModeSwitch::paint (juce::Graphics& g)
 {
     const auto b = getLocalBounds().toFloat();
-    const auto pill = juce::Rectangle<float> (36.0f, 16.0f).withCentre (b.getCentre());
+    const auto pill = juce::Rectangle<float> (28.0f, 16.0f).withCentre (b.getCentre());
 
     g.setFont (juce::FontOptions (12.0f));
     g.setColour (envelopeMode ? theme::text : theme::subtle);
-    g.drawText ("ENV", b.withRight (pill.getX() - 4.0f), juce::Justification::centredRight, false);
+    g.drawText ("ENV", b.withRight (pill.getX() - 3.0f), juce::Justification::centredRight, false);
     g.setColour (envelopeMode ? theme::subtle : theme::text);
-    g.drawText ("KNOB", b.withLeft (pill.getRight() + 4.0f), juce::Justification::centredLeft, false);
+    g.drawText ("KNOB", b.withLeft (pill.getRight() + 3.0f), juce::Justification::centredLeft, false);
 
     g.setColour (theme::background);
     g.fillRoundedRectangle (pill, 8.0f);

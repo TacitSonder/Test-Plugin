@@ -119,7 +119,7 @@ private:
     };
 
     static constexpr size_t kMaxHistorySteps = 40;
-    static constexpr size_t kMaxHistoryBytes = 512ull << 20;   // removed audio kept only for undo
+    static constexpr size_t kMaxHistoryBytes = 128ull << 20;   // removed audio kept only for undo (per cell)
 
     Snapshot makeSnapshot() const;
     static bool sameContent (const Snapshot&, const Snapshot&) noexcept;
@@ -137,13 +137,15 @@ private:
     void runLoad (LoadTask&);            // loader thread
     std::shared_ptr<SampleData> decode (LoadTask&);
     juce::ThreadPool& getPool();
+    struct LoaderPool;          // shared by every bank, so 16 cells don't mean 16 sets of threads
+    struct LoadJob;
     void retire (std::shared_ptr<const SampleData>);
     void notify();
 
     perf::Monitor& perfMon;
     juce::AudioFormatManager formats;     // fully registered in the constructor, read-only afterwards
     juce::StringArray extensions;         // lower-case, e.g. ".wav"
-    std::unique_ptr<juce::ThreadPool> pool;   // created on first use
+    std::unique_ptr<juce::SharedResourcePointer<LoaderPool>> pool;   // created on first use
 
     // message-thread state
     std::array<std::shared_ptr<const SampleData>, kMaxSamples> slots;

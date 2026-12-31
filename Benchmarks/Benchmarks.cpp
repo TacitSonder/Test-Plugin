@@ -300,6 +300,41 @@ int main()
         }
     }
 
+    if (file48.existsAsFile())                       // the whole plugin's worst case: 16 cells, all voices busy
+    {
+        struct Cell { SampleLibrary lib; LayerParams lp; SamplerEngine eng;
+                      explicit Cell (perf::Monitor& m) : lib (m), lp (m), eng (lib, lp, m) {} };
+        std::vector<std::unique_ptr<Cell>> cells;
+        for (int i = 0; i < 16; ++i)
+        {
+            cells.push_back (std::make_unique<Cell> (pm));
+            loadOne (cells.back()->lib, file48);
+        }
+        juce::AudioBuffer<float> out (2, 512);
+        TriggerList none, all;
+        for (int i = 0; i < SamplerEngine::kMaxVoices; ++i) all.add (0, 100);
+        auto run16 = [&] (const TriggerList& t) { for (int i = 0; i < 16; ++i) cells[(size_t) i]->eng.process (out, t, i == 0); };
+        const double blockUs = 1.0e6 * 512.0 / kSampleRate;
+
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            for (auto& c : cells)
+            {
+                c->lp.speed.setKnob (mode == 0 ? 1.0f : 1.3f);
+                mod::Envelope e = mod::Envelope::flat (0.7f); e.addPoint (0.5f, 0.4f);
+                c->lp.level.setEnvelope (e); c->lp.level.setEnvelopeMode (mode == 2);
+                c->eng.prepare (kSampleRate);
+            }
+            auto t = measure (7, 30, [&] { for (auto& c : cells) c->eng.prepare (kSampleRate); run16 (all); }, [&] { run16 (none); });
+            const char* names[] = { "audio: 16 cells x 32 voices, x1", "audio: 16 cells x 32 voices, speed x1.3",
+                                    "audio: 16 cells x 32 voices, speed + level envelope" };
+            addAbsRow (names[mode], t, blockUs, "512-sample block at 48 kHz");
+        }
+        for (auto& c : cells) c->eng.prepare (kSampleRate);
+        auto idle16 = measure (9, 2000, [] {}, [&] { run16 (none); });
+        addAbsRow ("audio: 16 cells, idle", idle16, 100.0, "no voices playing");
+    }
+
     {   // undo history: record + undo + redo with 8 files loaded
         lib.clear();
         lib.clearHistory();

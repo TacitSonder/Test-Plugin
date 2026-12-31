@@ -700,6 +700,141 @@ int main()
         }
     }
 
+    std::printf ("[trigger] burst and fire-on-release are sample accurate\n");
+    {
+        TriggerSequencer seq; TriggerList m, t;
+        TriggerSequencer::Settings s; s.burst = true; s.intervalSamples = 960.0; s.tailOnRelease = true;   // 20 ms at 48 kHz
+        juce::MidiBuffer none;
+        seq.press();
+        std::vector<int> fired, tails;
+        for (int block = 0; block < 10; ++block)                    // 5120 samples held
+        {
+            seq.process (none, 512, s, m, t);
+            for (int i = 0; i < m.size; ++i) fired.push_back (block * 512 + m.events[(size_t) i].offset);
+            CHECK (t.size == 0, "no tail while held");
+        }
+        CHECK ((fired == std::vector<int> { 0, 960, 1920, 2880, 3840, 4800 }), "a shot every 20 ms across block edges");
+        seq.release();
+        seq.process (none, 512, s, m, t);
+        CHECK (m.size == 0 && t.size == 1 && t.events[0].offset == 0 && t.events[0].velocity == 100, "release: burst stops, one tail");
+        seq.process (none, 4096, s, m, t);
+        CHECK (m.size == 0 && t.size == 0, "quiet after release");
+
+        juce::MidiBuffer midi;                                      // two overlapping notes, then off
+        midi.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 90), 10);
+        midi.addEvent (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 90), 20);
+        midi.addEvent (juce::MidiMessage::noteOff (1, 60), 30);
+        midi.addEvent (juce::MidiMessage::noteOff (1, 62), 700);
+        s.burst = false;
+        seq.process (midi, 1024, s, m, t);
+        CHECK (m.size == 2 && t.size == 1 && t.events[0].offset == 700 && t.events[0].velocity == 90, "tail fires when the last note is let go");
+
+        s.tailOnRelease = false;
+        seq.process (midi, 1024, s, m, t);
+        CHECK (m.size == 2 && t.size == 2, "toggle off: the tail tab triggers like the others");
+
+        juce::MidiBuffer panic;
+        panic.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 90), 0);
+        panic.addEvent (juce::MidiMessage::allNotesOff (1), 5);
+        s.tailOnRelease = true; s.burst = true;
+        seq.process (panic, 4096, s, m, t);
+        CHECK (m.size == 2 && m.events[1].velocity == 0 && t.size == 1 && t.events[0].velocity == 0, "all-notes-off stops the burst without a tail");
+
+        seq.press(); seq.release();                                 // a click shorter than a block
+        seq.process (none, 512, s, m, t);
+        CHECK (m.size == 1 && t.size == 1, "a very short click still fires both");
+    }
+
+    std::printf ("[trigger] a stolen voice fades out instead of being cut\n");
+    {
+        perf::Monitor pm; SampleLibrary lib (pm); LayerParams lp (pm); SamplerEngine eng (lib, lp, pm);
+        CHECK (loadAll (lib, { p3 }), "loaded");
+        pm.prepare (48000.0); eng.prepare (48000.0);
+        const auto one = run (eng, 2048, 2048, [] (int, juce::MidiBuffer& m) { m.addEvent (noteOn (60, 127), 0); });
+        eng.prepare (48000.0);
+        const auto many = run (eng, 2048, 2048, [] (int, juce::MidiBuffer& m)
+        {
+            for (int i = 0; i < SamplerEngine::kMaxVoices; ++i) m.addEvent (noteOn (60, 127), 0);
+            m.addEvent (noteOn (60, 127), 1000);
+        });
+        float worst = 0.0f;
+        for (int i = 1000; i < 2048; ++i)
+        {
+            const float fading = i - 1000 < 256 ? 1.0f - (float) (i - 1000) / 256.0f : 0.0f;
+            const float expected = 31.0f * one.L[(size_t) i] + one.L[(size_t) i - 1000] + fading * one.L[(size_t) i];
+            worst = juce::jmax (worst, std::abs (many.L[(size_t) i] - expected));
+        }
+        CHECK (worst < 1.0e-3f, "31 voices + the new one + a 256-sample fade of the oldest");
+    }
+
+    std::printf ("[trigger] plugin: tail tab, stealing, saved settings, old projects\n");
+    {
+        SamplerProcessor p;
+        const int tail = layercfg::kTailTab * layercfg::kCellsPerTab + 2;
+        p.getLibrary (0).addFiles ({ p3 });
+        p.getLibrary (tail).addFiles ({ p3 });
+        CHECK (pumpUntil ([&] { return p.getLibrary (0).getNumLoaded() == 1 && p.getLibrary (tail).getNumLoaded() == 1; }), "loaded");
+        p.prepareToPlay (48000.0, 512);
+        p.getLibrary (tail).setDelay (0, 0.0f, true);
+        juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer none;
+        auto peakOfBlock = [&] { p.processBlock (buf, none); return buf.getMagnitude (0, 512); };
+
+        p.getLibrary (0).clear();                                   // leave only the tail cell
+        p.setTailOnRelease (true);
+        p.pressPlay();
+        CHECK (peakOfBlock() == 0.0f, "tail is silent while Play is held");
+        p.releasePlay();
+        CHECK (peakOfBlock() > 0.1f, "tail sounds on release");
+
+        p.setTailOnRelease (false); p.setBurst (true); p.setBurstMs (20);   // far beyond 32 voices
+        p.getLibrary (0).undo();
+        p.prepareToPlay (48000.0, 512);
+        p.pressPlay();
+        for (int b = 0; b < 300; ++b) p.processBlock (buf, none);
+        p.releasePlay();
+        CHECK (buf.getMagnitude (0, 512) > 0.0f, "a long fast burst keeps sounding");
+
+        p.setBurstMs (999);
+        CHECK (p.getBurstMs() == 250, "rate is limited to 20..250 ms");
+        p.setBurstMs (40); p.setTailOnRelease (true);
+        p.getLibrary (tail).setDelay (0, 33.0f, true);
+        juce::MemoryBlock state; p.getStateInformation (state);
+        SamplerProcessor q; q.setStateInformation (state.getData(), (int) state.getSize());
+        CHECK (q.isBurst() && q.getBurstMs() == 40 && q.isTailOnRelease(), "play settings restored");
+        CHECK (pumpUntil ([&] { return q.getLibrary (tail).getNumLoaded() == 1; }) && q.getLibrary (tail).getSample (0)->delayMs.load() == 33.0f, "cell content restored to the same cell");
+
+        juce::XmlElement old ("SampleDropState");                   // the two-tab format
+        old.setAttribute ("version", 2);
+        for (int i = 0; i < 2; ++i)
+        {
+            auto* l = old.createNewChildElement ("Layer");
+            l->setAttribute ("index", i);
+            l->createNewChildElement ("Sample")->setAttribute ("path", p3);
+        }
+        juce::MemoryBlock oldState; juce::AudioProcessor::copyXmlToBinary (old, oldState);
+        SamplerProcessor r; r.setStateInformation (oldState.getData(), (int) oldState.getSize());
+        CHECK (pumpUntil ([&] { return r.getLibrary (0).getNumLoaded() == 1 && r.getLibrary (4).getNumLoaded() == 1; })
+               && r.getLibrary (1).getNumLoaded() == 0 && ! r.isBurst(), "old project: ONSET and BODY land in cell 1");
+
+        std::unique_ptr<juce::AudioProcessorEditor> ed (r.createEditor());
+        auto* target = dynamic_cast<juce::FileDragAndDropTarget*> (ed.get());
+        ed->setSize (1200, 860);
+        target->filesDropped ({ p3 }, ed->getWidth() * 3 / 4, 180);          // top right cell = cell 2
+        CHECK (pumpUntil ([&] { return r.getLibrary (1).getNumLoaded() == 1; }), "a drop goes to the cell under the mouse");
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("editor.png");
+        file.deleteFile();
+        juce::FileOutputStream out (file);
+        juce::PNGImageFormat().writeImageToStream (ed->createComponentSnapshot (ed->getLocalBounds()), out);
+    }
+
+    std::printf ("[library] closing while files are still loading\n");
+    for (int i = 0; i < 20; ++i)
+    {
+        SamplerProcessor p;
+        for (int c = 0; c < layercfg::kCount; ++c) p.getLibrary (c).addFiles ({ p3, p3 });
+        if (i % 2 == 0) p.getLibrary (0).clear();
+    }
+
     // ----------------------------------------------------------------- processor
     std::printf ("[mod] envelope model, table and lock-free hand-over\n");
     {
@@ -848,13 +983,14 @@ int main()
     std::printf ("[layers] two layers play together, independently\n");
     {
         SamplerProcessor p;
-        CHECK (layercfg::kCount >= 2, "at least two layers");
+        constexpr int kB = layercfg::kCellsPerTab;             // first cell of the second tab
+        CHECK (layercfg::kTabs == 4 && layercfg::kCount == 16, "four tabs of four cells");
         p.getLibrary (0).addFiles ({ p3 });
-        p.getLibrary (1).addFiles ({ p3 });
-        CHECK (pumpUntil ([&] { return p.getLibrary (0).getNumLoaded() == 1 && p.getLibrary (1).getNumLoaded() == 1; }), "each layer loads its own files");
-        CHECK (p.getLibrary (0).getSample (0) != p.getLibrary (1).getSample (0), "banks are separate");
+        p.getLibrary (kB).addFiles ({ p3 });
+        CHECK (pumpUntil ([&] { return p.getLibrary (0).getNumLoaded() == 1 && p.getLibrary (kB).getNumLoaded() == 1; }), "each layer loads its own files");
+        CHECK (p.getLibrary (0).getSample (0) != p.getLibrary (kB).getSample (0), "banks are separate");
 
-        p.getLayer (1).level.setKnob (-6.0206f);                      // layer 1 is 6 dB quieter
+        p.getLayer (kB).level.setKnob (-6.0206f);                      // layer 1 is 6 dB quieter
         p.setPlayConfigDetails (0, 2, 48000.0, 512);
         p.prepareToPlay (48000.0, 512);
 
@@ -865,7 +1001,7 @@ int main()
         double err = 0; for (int i = 0; i < 512; ++i) err = juce::jmax (err, (double) std::abs (buf.getSample (0, i) - 1.5f * g * genL (i)));
         CHECK (err < 1e-4, "output = layer 0 + layer 1 (at -6 dB), summed");
 
-        p.getLibrary (1).clear();                                     // layer 1 empty: only layer 0 is heard
+        p.getLibrary (kB).clear();                                     // layer 1 empty: only layer 0 is heard
         p.prepareToPlay (48000.0, 512);
         p.triggerFromGui();
         p.processBlock (buf, none);
@@ -873,23 +1009,23 @@ int main()
         CHECK (err < 1e-5, "an empty layer adds nothing");
 
         p.getLibrary (0).clear();
-        CHECK (p.getLibrary (0).canUndo() && ! p.getLibrary (1).canRedo(), "undo history is per layer");
-        p.getLibrary (1).undo();
-        CHECK (p.getLibrary (1).getNumLoaded() == 1 && p.getLibrary (0).getNumLoaded() == 0, "undo in layer 1 does not touch layer 0");
+        CHECK (p.getLibrary (0).canUndo() && ! p.getLibrary (kB).canRedo(), "undo history is per layer");
+        p.getLibrary (kB).undo();
+        CHECK (p.getLibrary (kB).getNumLoaded() == 1 && p.getLibrary (0).getNumLoaded() == 0, "undo in layer 1 does not touch layer 0");
 
         // state: both layers, their parameters and the active tab
-        p.getLibrary (1).setRegion (0, 1000, 3000);
-        p.getLibrary (1).setDelay (0, 120.0f, true);
-        p.getLayer (1).speed.setKnob (2.0f);
+        p.getLibrary (kB).setRegion (0, 1000, 3000);
+        p.getLibrary (kB).setDelay (0, 120.0f, true);
+        p.getLayer (kB).speed.setKnob (2.0f);
         p.setActiveTab (1);
         juce::MemoryBlock state; p.getStateInformation (state);
 
         SamplerProcessor q;
         q.setStateInformation (state.getData(), (int) state.getSize());
-        CHECK (pumpUntil ([&] { return q.getLibrary (1).getNumLoaded() == 1; }), "layer 1 files restored");
-        int s, e; q.getLibrary (1).getSample (0)->getRegion (s, e);
-        CHECK (s == 1000 && e == 3000 && q.getLibrary (1).getSample (0)->delayMs.load() == 120.0f, "layer 1 region and delay restored");
-        CHECK (std::abs (q.getLayer (1).speed.getKnob() - 2.0f) < 1e-6f && std::abs (q.getLayer (0).speed.getKnob() - 1.0f) < 1e-6f, "each layer keeps its own speed");
+        CHECK (pumpUntil ([&] { return q.getLibrary (kB).getNumLoaded() == 1; }), "layer 1 files restored");
+        int s, e; q.getLibrary (kB).getSample (0)->getRegion (s, e);
+        CHECK (s == 1000 && e == 3000 && q.getLibrary (kB).getSample (0)->delayMs.load() == 120.0f, "layer 1 region and delay restored");
+        CHECK (std::abs (q.getLayer (kB).speed.getKnob() - 2.0f) < 1e-6f && std::abs (q.getLayer (0).speed.getKnob() - 1.0f) < 1e-6f, "each layer keeps its own speed");
         CHECK (q.getActiveTab() == 1 && q.getLibrary (0).getNumLoaded() == 0, "active tab restored; layer 0 stays empty");
     }
 

@@ -9,6 +9,7 @@
 #include <memory>
 
 class SamplerProcessor : public juce::AudioProcessor,
+                         public juce::ChangeBroadcaster,      // play settings were loaded from a project
                          private SampleLibrary::Listener
 {
 public:
@@ -40,7 +41,17 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     // used by the editor (layer 0 is the default, so single-layer code keeps working)
-    void triggerFromGui() noexcept;                                   // the "Play" button: triggers every layer
+    void pressPlay() noexcept;                                        // the "Play" button goes down
+    void releasePlay() noexcept       { sequencer.release(); }        // ... and up
+    void triggerFromGui() noexcept    { pressPlay(); releasePlay(); } // a click
+
+    static constexpr int kMinBurstMs = 20, kMaxBurstMs = 250;
+    bool isBurst() const noexcept              { return burst.load(); }
+    void setBurst (bool b) noexcept            { burst.store (b); }
+    int getBurstMs() const noexcept            { return burstMs.load(); }
+    void setBurstMs (int ms) noexcept          { burstMs.store (juce::jlimit (kMinBurstMs, kMaxBurstMs, ms)); }
+    bool isTailOnRelease() const noexcept      { return tailOnRelease.load(); }
+    void setTailOnRelease (bool b) noexcept    { tailOnRelease.store (b); }
     SampleLibrary& getLibrary (int layer = 0) noexcept   { return layers[(size_t) layer]->library; }
     LayerParams& getLayer (int layer = 0) noexcept       { return layers[(size_t) layer]->params; }   // speed + level
     perf::Monitor& getPerf() noexcept                    { return perfMonitor; }
@@ -67,7 +78,14 @@ private:
     perf::Monitor perfMonitor;
     std::array<std::unique_ptr<Layer>, (size_t) layercfg::kCount> layers;
 
-    std::atomic<int> editorWidth { 780 }, editorHeight { 740 }, scaleMs { 1000 }, activeTab { 0 };
+    std::atomic<int> editorWidth { 1200 }, editorHeight { 860 }, scaleMs { 1000 }, activeTab { 0 };
+
+    TriggerSequencer sequencer;
+    TriggerList mainEvents, tailEvents;                       // audio thread
+    std::atomic<bool> burst { false }, tailOnRelease { false };
+    std::atomic<int> burstMs { 100 };
+    std::atomic<juce::int64> pressTicks { 0 };
+    double sampleRate = 44100.0;                              // audio thread / prepare
 
     juce::CriticalSection stateLock;       // never taken on the audio thread
     std::array<std::vector<SampleLibrary::FileState>, (size_t) layercfg::kCount> stateFiles;

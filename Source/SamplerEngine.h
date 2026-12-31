@@ -5,6 +5,7 @@
 #include "LayerParams.h"
 #include "PerfMonitor.h"
 #include "SampleLibrary.h"
+#include "Trigger.h"
 
 #include <array>
 #include <atomic>
@@ -21,7 +22,9 @@
 //  * Velocity scales the volume.
 //  * Note-off is ignored: one-shot, the region plays to its end.
 //  * CC 120 / CC 123 (all sound off / all notes off) stop everything.
-//  * 32 voices; when all are busy the oldest voice is restarted.
+//  * 32 voices; when all are busy the oldest audible voice is faded out (~5 ms) and reused.
+//  * In the plugin, TriggerSequencer decides when to start (burst, fire on release); the
+//    MidiBuffer overload of process() is the plain one-shot behaviour.
 //  * The GUI "Play" button calls requestTrigger(): same as a note-on of kGuiNote.
 class SamplerEngine
 {
@@ -30,6 +33,7 @@ public:
     static constexpr int kFadeFrames = 64;     // ~1.3 ms at 48 kHz
     static constexpr int kGuiNote    = 60;     // middle C
     static constexpr int kGuiVelocity = 100;
+    static constexpr int kStealFrames = 256;
     static constexpr int kModChunk   = 32;     // frames between envelope look-ups while an envelope is active
 
     SamplerEngine (SampleLibrary&, LayerParams&, perf::Monitor&);
@@ -38,6 +42,8 @@ public:
     void reset() noexcept;
     // clearBuffer = false adds this layer's sound to what is already in the buffer (layers are summed).
     void process (juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi, bool clearBuffer = true) noexcept;
+    // The same with ready-made events (sorted by offset).
+    void process (juce::AudioBuffer<float>& buffer, const TriggerList&, bool clearBuffer) noexcept;
 
     // Any thread, lock-free. The note starts at the beginning of the next audio block.
     void requestTrigger() noexcept
@@ -77,8 +83,9 @@ private:
         double speedAt (double x) const noexcept { return speedTable != nullptr ? (double) speedTable->at (x) : speedKnob; }
     };
 
-    void handleMidi (const juce::uint8* data, int numBytes) noexcept;
-    void startVoice (int velocity) noexcept;
+    // `left` / `right` point at the event's position, with `room` samples after it.
+    void startVoice (int velocity, float* left, float* right, int offset, int room) noexcept;
+    void fadeOutStolen (const Voice&, float* left, float* right, int offset, int room) noexcept;
     void stopVoice (Voice&) noexcept;
     void dropStaleVoices() noexcept;
     void renderSegment (float* left, float* right, int numSamples, int offsetInBlock) noexcept;
@@ -97,4 +104,5 @@ private:
     std::atomic<juce::uint32> triggerCount { 0 };
     std::atomic<juce::int64> triggerTicks { 0 };
     juce::uint32 lastTriggerCount = 0;
+    TriggerList scratch;                        // used by the MidiBuffer overload
 };

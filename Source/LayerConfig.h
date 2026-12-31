@@ -1,10 +1,15 @@
 #pragma once
 
-// How many layers the plugin has and what they are called. Everything that is per layer
-// (sample bank, speed, level, tab, colour, timeline row) is sized from this, so adding a
-// layer later is a one-line change here plus a colour in UiTheme.h.
+// The plugin has kTabs tabs with kCellsPerTab sample cells each. Every cell is a complete layer
+// (bank of samples, speed, level, delay). Cells are numbered tab * kCellsPerTab + cell.
 namespace layercfg
 {
-    constexpr int kCount = 2;
-    inline constexpr const char* kNames[kCount] = { "ONSET", "BODY" };
+    constexpr int kTabs = 4;
+    constexpr int kCellsPerTab = 4;
+    constexpr int kCount = kTabs * kCellsPerTab;             // number of cells
+    constexpr int kTailTab = kTabs - 1;                      // the tab that can fire on release
+    inline constexpr const char* kTabNames[kTabs] = { "ONSET", "BODY", "EXTRA", "TAIL" };
+
+    constexpr int tabOf (int index) noexcept   { return index / kCellsPerTab; }
+    constexpr int cellOf (int index) noexcept  { return index % kCellsPerTab; }
 }

@@ -5,9 +5,9 @@
 #include "SelectionOverlay.h"
 #include "WaveformView.h"
 
-// Everything that belongs to ONE layer's tab: its file dropdown with undo / redo / clear, the
+// Everything that belongs to ONE sample cell (a tab shows four): its file dropdown with undo / redo / clear, the
 // waveform editor with region selection, and the SPEED / LEVEL controls. The editor creates one
-// page per layer and shows the active one; the timeline and the Play button live outside.
+// page per cell and shows the active tab's four; the timeline and the Play button live outside.
 class LayerPage : public juce::Component,
                   private SampleLibrary::Listener,
                   private juce::ChangeListener
@@ -25,6 +25,8 @@ public:
     const juce::String& getStatusText() const noexcept { return statusText; }
     bool isStatusWarning() const noexcept       { return statusIsWarning; }
     void setDropHighlight (bool shouldHighlight) { waveform.setDropHighlight (shouldHighlight); }
+    void setFocused (bool b)                    { if (b != focused) { focused = b; repaint(); } }   // target of undo / status line
+    void paint (juce::Graphics&) override;
 
     void resized() override;
 
@@ -47,6 +49,7 @@ private:
     juce::StringArray menuNames;         // what the dropdown currently shows (rebuilt only when it changes)
     juce::String statusText;
     bool statusIsWarning = false;
+    bool focused = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LayerPage)
 };

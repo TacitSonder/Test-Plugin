@@ -1,17 +1,19 @@
 # Sample Drop
 
-A VST3 sampler instrument. Drop up to 8 audio files on the window, pick one from the
-dropdown, optionally select part of it, and any MIDI note (or the Play button) plays it.
+A VST3 sampler instrument with 4 tabs of 4 sample cells. Each cell holds up to 8 audio files and
+plays the one selected in its dropdown.
 
 ## Using it
-* **Layers and tabs:** the plugin has two layers, **ONSET** and **BODY**, each on its own tab. A layer is a
-  complete sampler: its own bank of up to 8 files, dropdown, undo history, selection, SPEED and LEVEL. Every
-  MIDI note and the Play button trigger **all layers at once** and their sounds are summed. Dropped files go
-  to the layer whose tab is showing. The timeline (and SCALE) below the tabs is shared and never moves: it
-  draws every layer in its colour, with one delay handle per layer. The active tab is saved with the project.
-  Adding a layer is a one-line change in `Source/LayerConfig.h` plus a colour in `UiTheme.h`.
-* **Drop files** anywhere on the window (several at once is fine). Formats: WAV, AIFF, FLAC,
-  OGG, MP3 (Windows also reads other Windows Media formats).
+* **Tabs and cells:** **ONSET**, **BODY**, **EXTRA** and **TAIL**, each with four cells. A cell is a
+  complete sampler: up to 8 files, dropdown, undo history, selection, SPEED, LEVEL and delay. Every
+  trigger plays all 16 cells and sums them. Click a cell to make Ctrl+Z and the status line refer to
+  it. Tab names are in `Source/LayerConfig.h`.
+* **Drop files** on a cell (several at once is fine). Formats: WAV, AIFF, FLAC, OGG, MP3 (Windows
+  also reads other Windows Media formats).
+* **One shot / Burst:** in **Burst**, holding Play (or a MIDI note) retriggers every cell each
+  **RATE** ms (20 to 250); letting go stops the retriggering, and sounds already started ring out.
+* **TAIL fires on release** (shown on the TAIL tab): off, TAIL triggers like the other tabs; on, it
+  plays once when Play / the last held note is released. Its delays then count from the release.
 * **Dropdown** lists the loaded files; selecting one switches the waveform and the file that plays.
   Click the **x** at the right end of a row to remove just that file (later files move up).
 * **Select a part of the file:** drag on the waveform. Drag either edge to adjust it,
@@ -23,8 +25,8 @@ dropdown, optionally select part of it, and any MIDI note (or the Play button) p
 * **Move the selection:** drag inside the selected area. Drag its edges to resize it.
 * **Undo / Redo** (buttons, Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z): importing files (one drop = one step),
   Clear, removing a file, selection edits and delay drags. Removed files come back instantly (their
-  audio is kept in memory, no re-loading). History keeps the last 40 steps and at most 512 MB of
-  removed audio; loading a project starts with an empty history.
+  audio is kept in memory, no re-loading). History keeps the last 40 steps and at most 128 MB of
+  removed audio per cell; loading a project starts with an empty history.
 * **SPEED and LEVEL (right of the waveform):** SPEED is the playback rate, x0.25 to x4 (logarithmic,
   x1 in the middle; it changes pitch and length). LEVEL is the volume in dB (0 dB = unchanged): every halving of the knob position is -6 dB (50 % = -6, 25 % = -12, 12.5 % = -18); below -60 dB (the very bottom) is silence. Both apply live and knob
   moves are smoothed. Double-click a knob to reset it. Flip **ENV / KNOB** under a control to replace the
@@ -36,24 +38,21 @@ dropdown, optionally select part of it, and any MIDI note (or the Play button) p
   Alt + wheel = pan value (axis labels appear when zoomed; while dragging a point you see its exact
   values). **Right-click** the envelope for *Reset envelope* (back to flat x1 for SPEED, the gate for
   LEVEL), *Undo reset* (available right after a reset) and *Reset zoom*.
-* **Timeline (lower panel):** shows the selected part on a time axis in ms (0 = the moment you
-  trigger). **SCALE** sets how much time the panel spans, 100 to 5000 ms. The **handle** under the
-  waveform delays the sound: drag it (or click the track) and the waveform slides along the ruler;
-  double-click it to reset to 0. The waveforms show the current SPEED (length) and LEVEL (height),
-  knob or envelope, and follow edits live. The delay is real: the file starts that many ms after the note.
-  Each file keeps its own delay (saved with the project), ready for several players layered together.
-* **Play** sends the same trigger as MIDI note 60 (middle C, velocity 100) so you can audition
-  without drawing a note. It needs the host to be processing audio (in REAPER: arm/monitor the
-  track, or enable "Run FX when stopped").
+* **Timeline (lower panel):** a time axis in ms (0 = the trigger). The open tab's four cells are
+  drawn in their colours with one delay **handle** each; the other tabs are faint behind them.
+  **SCALE** sets the span, 100 to 5000 ms. Drag a handle to delay that cell; double-click resets it.
+  The waveforms show SPEED (length) and LEVEL (height), knob or envelope, and follow edits live.
+* **Play** is like MIDI note 60 (velocity 100). It needs the host to be processing audio (in REAPER:
+  arm/monitor the track, or enable "Run FX when stopped").
 * **Clear** removes all files. **Perf** toggles the live performance overlay.
 * Resize by dragging the window edge / bottom-right corner. Size, files and selections are saved
   with the project (the files must still exist at the same path).
 
-## Playback rules (current)
-* Any note-on starts the selected file's region at its original speed (note number ignored).
-* Velocity scales volume (velocity / 127). Note-off is ignored: one-shot, the region plays to its
-  end. All-notes-off / all-sound-off stop everything.
-* 32 voices; if all are busy the oldest is restarted.
+## Playback rules
+* A note-on or pressing Play triggers (note number ignored). Velocity scales volume.
+* Note-off matters only for Burst and for TAIL-on-release. All-notes-off / all-sound-off stop
+  everything, without a tail.
+* 32 voices per cell; when all are busy the oldest audible one is faded out (~5 ms) and reused.
 * A file at a different sample rate than the project plays at the correct pitch (linear interpolation).
 
 ## Performance design
@@ -63,6 +62,8 @@ dropdown, optionally select part of it, and any MIDI note (or the Play button) p
 * Files decode on background threads (low priority), in chunks, and are published to the audio
   thread through atomic pointers. Removed samples are freed only after the audio thread has moved
   on, so a block in flight can never read freed memory.
+* Burst timing is computed on the audio thread, sample-accurately (`Source/Trigger.h`).
+* All cells share one pool of loader threads. The timeline caches the other tabs as one image.
 * Timeline modulation: no timer. An edit marks the outline stale and requests a repaint; it is
   rebuilt in `paint()`, at most once per frame. SPEED re-reads the audio columns; LEVEL only
   rescales the cached ones. The audio thread is not involved.

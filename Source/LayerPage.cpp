@@ -12,14 +12,15 @@ LayerPage::LayerPage (SamplerProcessor& p, int layerIndex)
       speedControl ("SPEED", p.getLayer (layerIndex).speed, p.getPerf()),
       levelControl ("LEVEL", p.getLayer (layerIndex).level, p.getPerf())
 {
-    const auto colour = theme::layerColour (index);
+    const auto colour = theme::cellColour (layercfg::tabOf (index), layercfg::cellOf (index));
     waveform.setAccent (colour);
     selection.setAccent (colour);
     speedControl.setAccent (colour);
     levelControl.setAccent (colour);
 
-    fileBox.setTextWhenNothingSelected ("Drop audio files here");
-    fileBox.setTextWhenNoChoicesAvailable ("Drop audio files here");
+    const auto prompt = "Cell " + juce::String (layercfg::cellOf (index) + 1) + ": drop files here";
+    fileBox.setTextWhenNothingSelected (prompt);
+    fileBox.setTextWhenNoChoicesAvailable (prompt);
     fileBox.onChange = [this] { library.setSelected (fileBox.getSelectedId() - 1); };
     addAndMakeVisible (fileBox);
 
@@ -54,27 +55,34 @@ LayerPage::~LayerPage()
     processor.getLayer (index).removeChangeListener (this);
 }
 
+void LayerPage::paint (juce::Graphics& g)
+{
+    const auto colour = theme::cellColour (layercfg::tabOf (index), layercfg::cellOf (index));
+    g.setColour (colour.withAlpha (focused ? 0.9f : 0.3f));
+    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 6.0f, focused ? 1.5f : 1.0f);
+}
+
 void LayerPage::resized()
 {
-    const int w = getWidth(), h = getHeight();
-    const int gap = juce::jmax (4, juce::jmin (w, h) / 60);
-    const int barH = juce::jlimit (26, 40, h / 8);
-    const int buttonW = juce::jlimit (56, 90, w / 9);
+    auto r = getLocalBounds().reduced (4);
+    const int w = r.getWidth();
+    const int gap = 4;
+    const int barH = juce::jlimit (22, 30, r.getHeight() / 7);
+    const int buttonW = juce::jlimit (42, 64, w / 10);
 
-    auto r = getLocalBounds();
     auto bar = r.removeFromTop (barH);
     clearButton.setBounds (bar.removeFromRight (buttonW));
     bar.removeFromRight (gap);
-    redoButton.setBounds (bar.removeFromRight (buttonW * 4 / 5));
+    redoButton.setBounds (bar.removeFromRight (buttonW));
     bar.removeFromRight (gap);
-    undoButton.setBounds (bar.removeFromRight (buttonW * 4 / 5));
+    undoButton.setBounds (bar.removeFromRight (buttonW));
     bar.removeFromRight (gap);
     fileBox.setBounds (bar);
 
     r.removeFromTop (gap);
 
-    // SPEED and LEVEL sit beside the waveform, like one row of a layer
-    auto controls = r.removeFromRight (juce::jlimit (240, 340, w * 2 / 5));
+    // SPEED and LEVEL sit beside the waveform
+    auto controls = r.removeFromRight (juce::jlimit (230, 300, w * 2 / 5));
     r.removeFromRight (gap);
     speedControl.setBounds (controls.removeFromLeft (controls.getWidth() / 2));
     levelControl.setBounds (controls);
