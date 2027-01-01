@@ -40,8 +40,8 @@ LayerPage::LayerPage (SamplerProcessor& p, int layerIndex)
         b->setClickingTogglesState (true);
         addAndMakeVisible (b);
     }
-    muteButton.setColour (juce::TextButton::buttonOnColourId, theme::danger.darker (0.3f));
-    soloButton.setColour (juce::TextButton::buttonOnColourId, theme::warning.darker (0.5f));
+    muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffe8605a));
+    soloButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xfff0b73a));
     muteButton.setTooltip ("Mute this cell");
     soloButton.setTooltip ("Solo this cell");
     muteButton.setComponentID ("mute");
@@ -55,7 +55,7 @@ LayerPage::LayerPage (SamplerProcessor& p, int layerIndex)
     addAndMakeVisible (selection);                       // above the waveform
     selection.addMouseListener (this, false);
 
-    speedControl.onChange = levelControl.onChange = [this] { if (onModulationChanged) onModulationChanged (index); };
+    speedControl.onChange = levelControl.onChange = [this] { layoutControls(); if (onModulationChanged) onModulationChanged (index); };
     addAndMakeVisible (speedControl);
     addAndMakeVisible (levelControl);
 
@@ -73,9 +73,31 @@ LayerPage::~LayerPage()
 
 void LayerPage::paint (juce::Graphics& g)
 {
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);          // an Aqua group box
+    g.setColour (juce::Colours::black.withAlpha (0.035f));
+    g.fillRoundedRectangle (r, 5.0f);
+    g.setColour (focused ? theme::accent : theme::outline);
+    g.drawRoundedRectangle (r, 5.0f, focused ? 1.5f : 1.0f);
+}
+
+void LayerPage::appearanceChanged()
+{
     const auto colour = theme::cellColour (layercfg::tabOf (index), layercfg::cellOf (index));
-    g.setColour (colour.withAlpha (focused ? 0.9f : 0.3f));
-    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 6.0f, focused ? 1.5f : 1.0f);
+    waveform.setAccent (colour);
+    selection.setAccent (colour);
+    speedControl.setAccent (colour);
+    levelControl.setAccent (colour);
+}
+
+// SPEED above LEVEL. A control showing its envelope gets the larger share.
+void LayerPage::layoutControls()
+{
+    auto r = controlsArea;
+    const bool s = speedControl.isEnvelopeMode(), l = levelControl.isEnvelopeMode();
+    const int total = r.getHeight() - 4;
+    speedControl.setBounds (r.removeFromTop (s == l ? total / 2 : s ? total * 2 / 3 : total / 3));
+    r.removeFromTop (4);
+    levelControl.setBounds (r);
 }
 
 void LayerPage::resized()
@@ -102,10 +124,9 @@ void LayerPage::resized()
     r.removeFromTop (gap);
 
     // SPEED and LEVEL sit beside the waveform
-    auto controls = r.removeFromRight (juce::jlimit (230, 300, w * 2 / 5));
+    controlsArea = r.removeFromRight (juce::jlimit (210, 270, w * 2 / 5));
     r.removeFromRight (gap);
-    speedControl.setBounds (controls.removeFromLeft (controls.getWidth() / 2));
-    levelControl.setBounds (controls);
+    layoutControls();
 
     waveform.setBounds (r);
     selection.setBounds (r);

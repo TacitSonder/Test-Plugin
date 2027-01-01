@@ -1,5 +1,7 @@
 #pragma once
 
+#include "UiTheme.h"
+
 #include "LayerPage.h"
 #include "ModControl.h"
 #include "PerfOverlay.h"
@@ -15,9 +17,20 @@ class SamplerLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     SamplerLookAndFeel();
+    void applyColours();
 
-    void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height, float sliderPos,
-                           float startAngle, float endAngle, juce::Slider&) override;
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool isMouseOver, bool isMouseDown) override;
+    void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool isMouseOver, bool isMouseDown) override;
+    void drawComboBox (juce::Graphics&, int w, int h, bool isDown, int, int, int, int, juce::ComboBox&) override;
+    void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
+    void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
+                           juce::Slider::SliderStyle, juce::Slider&) override;
+    int getSliderThumbRadius (juce::Slider&) override      { return 8; }
+    juce::Font getTextButtonFont (juce::TextButton&, int) override   { return theme::font (12.5f); }
+    juce::Font getComboBoxFont (juce::ComboBox&) override            { return theme::font (13.0f); }
+    juce::Font getPopupMenuFont() override                           { return theme::font (14.0f); }
+    juce::Font getLabelFont (juce::Label&) override                  { return theme::font (12.5f); }
+
     void drawButtonText (juce::Graphics&, juce::TextButton&, bool isMouseOver, bool isMouseDown) override;
     void drawTabButton (juce::TabBarButton&, juce::Graphics&, bool isMouseOver, bool isMouseDown) override;
     int getTabButtonBestWidth (juce::TabBarButton&, int tabDepth) override;
@@ -105,6 +118,9 @@ private:
     void highlightDrop (int index);
     void refreshPlayControls();
     void updateShotPolling();
+    void showStyleMenu();
+    void styleMenuChosen (int id);
+    void appearanceChanged();
     void timerCallback() override;
     void addTabMuteSolo (int tab);
     void muteSoloChanged()        { timeline.setAudibleMask (processor.getAudibleMask()); }
@@ -121,7 +137,8 @@ private:
     juce::TextButton oneShotButton { "One shot" }, burstButton { "Burst" };
     juce::Slider rateSlider;
     juce::ToggleButton tailToggle { "TAIL fires on release" };
-    juce::TextButton randomSampleButton { "Random sample" }, randomModButton { "Random lvl/speed" };
+    juce::ToggleButton randomSampleButton { "Random sample" }, randomModButton { "Random lvl/speed" };
+    juce::TextButton styleButton { "Style" };
     std::array<juce::TextButton*, (size_t) layercfg::kTabs> tabMuteButtons {}, tabSoloButtons {};   // owned by the tabs
     juce::TextButton perfButton { "Perf" };
     std::array<std::unique_ptr<LayerPage>, (size_t) layercfg::kCount> pages;

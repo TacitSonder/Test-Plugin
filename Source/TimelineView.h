@@ -46,6 +46,7 @@ public:
     static constexpr juce::uint32 kGhostMs = 200;
     void setFollowingShots (bool b) noexcept      { followingShots = b; }
     void flushGhosts();
+    void appearanceChanged();                                                  // colours or font changed
     void setAudibleMask (juce::uint32);                                        // muted cells are dimmed                                              // tail tab: t = 0 is the release
     void setModulationSource (int layer, const LayerParams&);                  // must outlive this view
     void modulationChanged (int layer);                                        // SPEED or LEVEL was edited

@@ -9,6 +9,7 @@
 #include "PluginProcessor.h"
 #include "LayerPage.h"
 #include "PluginEditor.h"
+#include "UiTheme.h"
 #include "Region.h"
 #include "SampleLibrary.h"
 #include "SamplerEngine.h"
@@ -1004,6 +1005,7 @@ int main()
         p.prepareToPlay (48000.0, 512);
         p.getLayer (0).level.setRandomRange (12.0f);
         p.setRandomSample (true); p.setRandomMod (true);
+        theme::appearance = {}; theme::appearance.shadow = false; theme::save();   // the shadow is off while shots are followed
         std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
         ed->setSize (1200, 860);
         LayerPage* page = nullptr; TimelineView* tl = nullptr;
@@ -1044,6 +1046,36 @@ int main()
                     if (c->getComponentID() == id) dynamic_cast<juce::Button*> (c)->setToggleState (false, juce::dontSendNotification), dynamic_cast<juce::Button*> (c)->onClick();
             CHECK (! page->isShowingShot() && page->getShownSlot() == 0 && ! differs (timelineBefore, shotImage (*tl)), "toggles off: back to the selected file");
         }
+    }
+
+    std::printf ("[style] colours and font\n");
+    {
+        SamplerProcessor p;
+        p.getLibrary (0).addFiles ({ p3 });
+        CHECK (pumpUntil ([&] { return p.getLibrary (0).getNumLoaded() == 1; }), "loaded");
+        theme::appearance = {}; theme::save();
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        ed->setSize (1200, 860);
+        auto shot = [&] { return ed->createComponentSnapshot (ed->getLocalBounds()); };
+        auto png = [&] (const char* name)
+        {
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name);
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            juce::PNGImageFormat().writeImageToStream (shot(), out);
+        };
+        png ("style-default.png");
+        theme::appearance = { juce::Colour (0xffd9780f), juce::Colour (0xff2a2d31), juce::Colour (0xff45484e), false, false, true, false };
+        theme::save();
+        theme::appearance = {};
+        theme::load();
+        CHECK (theme::appearance.wave == juce::Colour (0xffd9780f) && theme::appearance.waveBg == juce::Colour (0xff2a2d31)
+               && theme::appearance.window == juce::Colour (0xff45484e) && ! theme::appearance.pinstripes && ! theme::appearance.lucida, "style is saved and read back");
+        ed.reset (p.createEditor());
+        ed->setSize (900, 680);
+        png ("style-dark.png");
+        CHECK (theme::cellColour (0, 0) == juce::Colour (0xffd9780f) && theme::cellColour (0, 1) != theme::cellColour (0, 0), "cells use shades of the waveform colour");
+        theme::appearance = {}; theme::save();
     }
 
     std::printf ("[library] closing while files are still loading\n");

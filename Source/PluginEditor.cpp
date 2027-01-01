@@ -1,48 +1,112 @@
 #include "PluginEditor.h"
 #include "UiTheme.h"
 
+#include <juce_gui_extra/juce_gui_extra.h>
+
 SamplerLookAndFeel::SamplerLookAndFeel()
 {
-    setColourScheme (getDarkColourScheme());
-
-    setColour (juce::ComboBox::backgroundColourId, theme::panel);
-    setColour (juce::ComboBox::outlineColourId, theme::outline);
-    setColour (juce::ComboBox::textColourId, theme::text);
-    setColour (juce::ComboBox::arrowColourId, theme::subtle);
-    setColour (juce::PopupMenu::backgroundColourId, theme::panel);
-    setColour (juce::PopupMenu::textColourId, theme::text);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, theme::accent.withAlpha (0.35f));
-    setColour (juce::PopupMenu::highlightedTextColourId, theme::text);
-    setColour (juce::Slider::backgroundColourId, theme::panel);
-    setColour (juce::Slider::trackColourId, theme::accent.withAlpha (0.55f));
-    setColour (juce::Slider::thumbColourId, theme::accent);
-    setColour (juce::Slider::textBoxTextColourId, theme::text);
-    setColour (juce::Slider::textBoxOutlineColourId, theme::outline);
-    setColour (juce::Slider::rotarySliderFillColourId, theme::accent);
-    setColour (juce::TextButton::buttonColourId, theme::panel);
-    setColour (juce::TextButton::buttonOnColourId, theme::accent.withAlpha (0.45f));
-    setColour (juce::TextButton::textColourOffId, theme::text);
-    setColour (juce::TextButton::textColourOnId, theme::text);
+    setColourScheme (getLightColourScheme());
+    applyColours();
 }
 
-void SamplerLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float pos,
-                                           float startAngle, float endAngle, juce::Slider& slider)
+void SamplerLookAndFeel::applyColours()
 {
-    const auto bounds = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).reduced (6.0f);
-    const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
-    const auto centre = bounds.getCentre();
-    const float thickness = juce::jmax (4.0f, radius * 0.2f);
-    const float arcRadius = radius - thickness * 0.5f;
-    const float angle = startAngle + pos * (endAngle - startAngle);
+    setColour (juce::ComboBox::textColourId, theme::text);
+    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xfff6f6f6));
+    setColour (juce::PopupMenu::textColourId, theme::text);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, theme::accent);
+    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+    setColour (juce::Slider::textBoxTextColourId, theme::windowText());
+    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::trackColourId, theme::accent);
+    setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);     // white gel
+    setColour (juce::TextButton::buttonOnColourId, theme::accent);                    // blue gel
+    setColour (juce::TextButton::textColourOffId, theme::text);
+    setColour (juce::TextButton::textColourOnId, theme::text);
+    setColour (juce::ToggleButton::textColourId, theme::windowText());
+    setColour (juce::Label::textColourId, theme::text);
+}
 
-    juce::Path track, value;
-    track.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, endAngle, true);
-    value.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, angle, true);
+void SamplerLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& colour, bool over, bool down)
+{
+    const auto r = b.getLocalBounds().toFloat().reduced (1.0f, 1.5f);
+    // Segmented pairs (One shot | Burst) keep square inner corners.
+    const float corner = b.getConnectedEdgeFlags() != 0 ? 4.0f : r.getHeight() * 0.5f;
+    theme::glass (g, r, corner, colour.isTransparent() ? colour : colour.withAlpha (1.0f), down);
 
-    g.setColour (theme::background);
-    g.strokePath (track, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-    g.setColour (slider.findColour (juce::Slider::rotarySliderFillColourId));
-    g.strokePath (value, juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+    if (over && ! down)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.18f));
+        g.fillRoundedRectangle (r, corner);
+    }
+
+    if (! b.isEnabled())
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.45f));
+        g.fillRoundedRectangle (r, corner);
+    }
+}
+
+void SamplerLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool, bool down)
+{
+    const float size = 14.0f;
+    theme::checkBox (g, { 2.0f, ((float) b.getHeight() - size) * 0.5f, size, size }, b.getToggleState(), down);
+    g.setColour (theme::windowText().withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f));
+    g.setFont (theme::font (12.0f));
+    g.drawFittedText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (21), juce::Justification::centredLeft, 1);
+}
+
+// Aqua pop-up menu: white gel with a blue cap holding two arrows.
+void SamplerLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool down, int, int, int, int, juce::ComboBox& box)
+{
+    const auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h).reduced (1.0f, 2.0f);
+    theme::glass (g, r, 5.0f, {}, down);
+
+    auto cap = r;
+    cap = cap.removeFromRight (20.0f);
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (cap.getSmallestIntegerContainer());
+        theme::glass (g, r, 5.0f, theme::accent, down);
+    }
+
+    juce::Path arrows;
+    const float x = cap.getCentreX(), y = cap.getCentreY();
+    arrows.addTriangle (x - 3.5f, y - 1.5f, x + 3.5f, y - 1.5f, x, y - 6.0f);
+    arrows.addTriangle (x - 3.5f, y + 1.5f, x + 3.5f, y + 1.5f, x, y + 6.0f);
+    g.setColour (theme::text.withAlpha (box.isEnabled() ? 1.0f : 0.4f));
+    g.fillPath (arrows);
+}
+
+void SamplerLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
+{
+    label.setBounds (4, 1, box.getWidth() - 26, box.getHeight() - 2);
+    label.setFont (getComboBoxFont (box));
+}
+
+// Round glass knob on a recessed track. A LinearBar slider (RND) is a small white well.
+void SamplerLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
+                                           juce::Slider::SliderStyle style, juce::Slider& slider)
+{
+    const auto area = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+
+    if (style == juce::Slider::LinearBar)
+    {
+        g.setColour (theme::panel);
+        g.fillRect (area);
+        g.setColour (slider.findColour (juce::Slider::trackColourId).withAlpha (0.28f));
+        g.fillRect (area.withRight (pos));
+        g.setColour (juce::Colour (0xff808080));
+        g.drawRect (area, 1.0f);
+        return;
+    }
+
+    const auto track = area.withSizeKeepingCentre (area.getWidth(), 5.0f);
+    g.setGradientFill ({ juce::Colour (0xff8a8a8a), 0.0f, track.getY(), juce::Colour (0xfff2f2f2), 0.0f, track.getBottom(), false });
+    g.fillRoundedRectangle (track, 2.5f);
+    g.setColour (juce::Colour (0xff777777));
+    g.drawRoundedRectangle (track, 2.5f, 0.8f);
 
     const double lo = slider.getProperties().getWithDefault ("rndLo", 0.0);     // random range
     const double hi = slider.getProperties().getWithDefault ("rndHi", 0.0);
@@ -50,23 +114,14 @@ void SamplerLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int 
     if (hi > lo)
     {
         const bool on = slider.getProperties().getWithDefault ("rndOn", false);
-        juce::Path arc;
-        arc.addCentredArc (centre.x, centre.y, radius + 3.0f, radius + 3.0f, 0.0f,
-                           startAngle + (float) lo * (endAngle - startAngle), startAngle + (float) hi * (endAngle - startAngle), true);
-        g.setColour (on ? juce::Colours::white.withAlpha (0.85f) : theme::subtle.withAlpha (0.5f));
-        g.strokePath (arc, juce::PathStrokeType (2.0f));
+        g.setColour (theme::accent.withAlpha (on ? 0.9f : 0.35f));
+        g.fillRoundedRectangle (area.getX() + (float) lo * area.getWidth(), track.getY() + 0.5f,
+                                (float) (hi - lo) * area.getWidth(), track.getHeight() - 1.0f, 2.0f);
     }
 
-    const float td = thickness * 1.5f;                                          // thumb
-    g.setColour (juce::Colours::white);
-    g.fillEllipse (juce::Rectangle<float> (td, td).withCentre ({ centre.x + arcRadius * std::sin (angle),
-                                                                  centre.y - arcRadius * std::cos (angle) }));
-
-    g.setColour (theme::subtle);                                                // value in the middle
-    g.setFont (juce::FontOptions (juce::jlimit (11.0f, 22.0f, radius * 0.36f)));
-    g.drawFittedText (slider.getTextFromValue (slider.getValue()),
-                      juce::Rectangle<float> (radius * 1.3f, radius * 0.6f).withCentre (centre).toNearestInt(),
-                      juce::Justification::centred, 1, 0.6f);
+    const float d = juce::jmin (16.0f, area.getHeight());
+    theme::glass (g, juce::Rectangle<float> (d, d).withCentre ({ pos, area.getCentreY() }), d * 0.5f,
+                  slider.isEnabled() ? theme::accent : juce::Colour (0xffbbbbbb));
 }
 
 // The small M / S buttons are too narrow for the default text margins.
@@ -78,30 +133,38 @@ void SamplerLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b,
         return;
     }
 
-    g.setFont (juce::FontOptions (13.0f));
-    g.setColour (b.findColour (b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId));
+    g.setFont (theme::font (12.0f));
+    g.setColour (theme::text);
     g.drawText (b.getButtonText(), b.getLocalBounds(), juce::Justification::centred, false);
 }
 
-void SamplerLookAndFeel::drawTabButton (juce::TabBarButton& button, juce::Graphics& g, bool isMouseOver, bool)
+// An Aqua segmented tab control: blue gel for the open tab, a dot in the layer's colour.
+void SamplerLookAndFeel::drawTabButton (juce::TabBarButton& button, juce::Graphics& g, bool isMouseOver, bool down)
 {
     const auto area = button.getActiveArea().toFloat();
-    const auto colour = button.getTabBackgroundColour();
-    const bool front = button.isFrontTab();
-    const float slant = area.getHeight() * 0.45f;
+    const auto r = area.withSizeKeepingCentre (area.getWidth() + 1.0f, juce::jmin (26.0f, area.getHeight() - 3.0f));
+    const bool first = button.getIndex() == 0;
+    const bool last = button.getIndex() == button.getTabbedButtonBar().getNumTabs() - 1;
 
-    juce::Path shape;                                   // a tab with slanted sides, like the reference design
-    shape.startNewSubPath (area.getX(), area.getBottom());
-    shape.lineTo (area.getX() + slant, area.getY());
-    shape.lineTo (area.getRight() - slant, area.getY());
-    shape.lineTo (area.getRight(), area.getBottom());
-    shape.closeSubPath();
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (area.toNearestInt());
+        auto shape = r;
+        if (! first) shape.setLeft (shape.getX() - 12.0f);          // rounded only at the ends of the bar
+        if (! last)  shape.setRight (shape.getRight() + 12.0f);
+        theme::glass (g, shape, 10.0f, button.isFrontTab() ? theme::accent : juce::Colour(), down && isMouseOver);
+    }
 
-    g.setColour (colour.withAlpha (front ? 1.0f : isMouseOver ? 0.55f : 0.35f));
-    g.fillPath (shape);
+    if (! first)
+    {
+        g.setColour (juce::Colour (0xff808080));
+        g.fillRect (r.getX(), r.getY(), 1.0f, r.getHeight());
+    }
 
-    g.setColour (front ? theme::textOn (colour) : theme::text);
-    g.setFont (juce::FontOptions (14.0f));
+    g.setColour (button.getTabBackgroundColour());
+    g.fillEllipse (r.getX() + 9.0f, r.getCentreY() - 4.0f, 8.0f, 8.0f);
+    g.setColour (theme::text);
+    g.setFont (theme::font (13.0f));
     g.drawText (button.getButtonText(), button.getTextArea(), juce::Justification::centred, false);
 }
 
@@ -127,6 +190,8 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
           return "samples: " + juce::String (files) + " loaded, " + juce::String ((double) bytes / (1024.0 * 1024.0), 1) + " MB";
       })
 {
+    theme::load();
+    lookAndFeel.applyColours();
     setLookAndFeel (&lookAndFeel);
     setOpaque (true);
     setWantsKeyboardFocus (true);
@@ -202,10 +267,12 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
     randomModButton.setComponentID ("randomMod");
     randomModButton.setTooltip ("Each play randomises level and speed within the RND ranges");
     for (auto* b : { &randomSampleButton, &randomModButton })
-    {
-        b->setClickingTogglesState (true);
         addAndMakeVisible (b);
-    }
+
+    styleButton.setComponentID ("style");
+    styleButton.setTooltip ("Colours and font");
+    styleButton.onClick = [this] { showStyleMenu(); };
+    addAndMakeVisible (styleButton);
     randomSampleButton.onClick = [this]
     {
         processor.setRandomSample (randomSampleButton.getToggleState());
@@ -222,6 +289,7 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
     refreshPlayControls();
     processor.addChangeListener (this);
     addMouseListener (this, true);            // to see clicks inside the cells
+    sendLookAndFeelChange();                  // sliders made their value boxes before they had our colours
 
     timeline.onDelayChanged = [this] (int layer, float ms, bool committed)
     {
@@ -339,8 +407,9 @@ void SamplerEditor::addTabMuteSolo (int tab)
         juce::TextButton mute { "M" }, solo { "S" };
         void resized() override
         {
-            mute.setBounds (0, 0, getWidth() / 2 - 1, getHeight());
-            solo.setBounds (getWidth() / 2 + 1, 0, getWidth() / 2 - 1, getHeight());
+            const int h = juce::jmin (getHeight(), 22), y = (getHeight() - h) / 2;
+            mute.setBounds (0, y, getWidth() / 2 - 1, h);
+            solo.setBounds (getWidth() / 2 + 1, y, getWidth() / 2 - 1, h);
         }
     };
 
@@ -352,8 +421,8 @@ void SamplerEditor::addTabMuteSolo (int tab)
         pair->addAndMakeVisible (b);
     }
 
-    pair->mute.setColour (juce::TextButton::buttonOnColourId, theme::danger.darker (0.3f));
-    pair->solo.setColour (juce::TextButton::buttonOnColourId, theme::warning.darker (0.5f));
+    pair->mute.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffe8605a));
+    pair->solo.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xfff0b73a));
     pair->mute.setComponentID ("tabMute" + juce::String (tab));
     pair->solo.setComponentID ("tabSolo" + juce::String (tab));
     pair->mute.onClick = [this, tab, b = &pair->mute] { processor.setTabMuted (tab, b->getToggleState()); muteSoloChanged(); };
@@ -404,6 +473,127 @@ void SamplerEditor::mouseDown (const juce::MouseEvent& e)
         focusCell (cell);
 }
 
+// ---- style menu ----------------------------------------------------------------
+namespace
+{
+    struct Preset { const char* name; juce::uint32 argb; };
+    constexpr Preset kWave[]   = { { "Aqua blue", 0xff2f66ad }, { "Navy", 0xff16345f }, { "Graphite", 0xff5d6875 },
+                                   { "Green", 0xff4f8a3c }, { "Orange", 0xffd9780f }, { "Purple", 0xff7a4fa8 } };
+    constexpr Preset kBg[]     = { { "Pale blue", 0xffe3eefb }, { "White", 0xffffffff }, { "Light grey", 0xffe6e8ec },
+                                   { "Cream", 0xfffaf3dc }, { "Deep blue", 0xff2d5591 }, { "Charcoal", 0xff2a2d31 } };
+    constexpr Preset kWindow[] = { { "Aqua grey", 0xffececec }, { "White", 0xfff9f9f9 }, { "Silver", 0xffd2d4d7 },
+                                   { "Blue grey", 0xffdbe3ee }, { "Graphite", 0xff45484e } };
+
+    struct ColourPicker : juce::ColourSelector, private juce::ChangeListener
+    {
+        ColourPicker (juce::Colour start, std::function<void (juce::Colour)> f)
+            : juce::ColourSelector (juce::ColourSelector::showColourAtTop | juce::ColourSelector::showSliders
+                                    | juce::ColourSelector::showColourspace),
+              apply (std::move (f))
+        {
+            setCurrentColour (start, juce::dontSendNotification);
+            setSize (260, 320);
+            addChangeListener (this);
+        }
+        void changeListenerCallback (juce::ChangeBroadcaster*) override { apply (getCurrentColour().withAlpha (1.0f)); }
+        std::function<void (juce::Colour)> apply;
+    };
+}
+
+// IDs: 100+ waveform, 200+ waveform background, 300+ window; x99 = custom. 1.. = the switches.
+void SamplerEditor::showStyleMenu()
+{
+    const auto& a = theme::appearance;
+    auto colours = [] (int base, const auto& presets, juce::Colour current, bool presetActive)
+    {
+        juce::PopupMenu m;
+        int i = 0;
+        for (const auto& p : presets)
+            m.addItem (base + i++, p.name, true, presetActive && current == juce::Colour (p.argb));
+        m.addSeparator();
+        m.addItem (base + 99, juce::String::fromUTF8 ("Custom\xe2\x80\xa6"));
+        return m;
+    };
+
+    auto wave = colours (100, kWave, a.wave, ! a.layerColours);
+    wave.addItem (1, "Layer colours", true, a.layerColours);
+    auto window = colours (300, kWindow, a.window, true);
+    window.addItem (2, "Pinstripes", true, a.pinstripes);
+
+    juce::PopupMenu fonts;
+    fonts.addItem (3, theme::hasLucidaGrande() ? "Lucida Grande" : "Lucida Grande (not installed)",
+                   theme::hasLucidaGrande(), a.lucida && theme::hasLucidaGrande());
+    fonts.addItem (4, "System default", true, ! a.lucida || ! theme::hasLucidaGrande());
+
+    juce::PopupMenu menu;
+    menu.addSubMenu ("Waveform colour", wave);
+    menu.addSubMenu ("Waveform background", colours (200, kBg, a.waveBg, true));
+    menu.addSubMenu ("Window background", window);
+    menu.addSubMenu ("Font", fonts);
+    menu.addItem (5, "Waveform shadow", true, a.shadow);
+    menu.addSeparator();
+    menu.addItem (6, "Reset style");
+
+    menu.setLookAndFeel (&lookAndFeel);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (styleButton).withParentComponent (this),
+                        [safe = juce::Component::SafePointer<SamplerEditor> (this)] (int id)
+                        {
+                            if (safe != nullptr && id != 0)
+                                safe->styleMenuChosen (id);
+                        });
+}
+
+void SamplerEditor::styleMenuChosen (int id)
+{
+    auto& a = theme::appearance;
+
+    if (id >= 100)
+    {
+        const int group = id / 100, item = id % 100;
+        auto set = [this, group] (juce::Colour c)
+        {
+            auto& ap = theme::appearance;
+            if (group == 1)       { ap.wave = c; ap.layerColours = false; }
+            else if (group == 2)  ap.waveBg = c;
+            else                  ap.window = c;
+            appearanceChanged();
+        };
+
+        if (item == 99)
+        {
+            auto picker = std::make_unique<ColourPicker> (group == 1 ? a.wave : group == 2 ? a.waveBg : a.window,
+                [safe = juce::Component::SafePointer<SamplerEditor> (this), set] (juce::Colour c) { if (safe != nullptr) set (c); });
+            picker->setLookAndFeel (&lookAndFeel);
+            juce::CallOutBox::launchAsynchronously (std::move (picker), styleButton.getBounds(), this);
+            return;
+        }
+
+        set (juce::Colour (group == 1 ? kWave[item].argb : group == 2 ? kBg[item].argb : kWindow[item].argb));
+        return;
+    }
+
+    if (id == 1) a.layerColours = ! a.layerColours;
+    if (id == 2) a.pinstripes = ! a.pinstripes;
+    if (id == 3) a.lucida = true;
+    if (id == 4) a.lucida = false;
+    if (id == 5) a.shadow = ! a.shadow;
+    if (id == 6) a = {};
+    appearanceChanged();
+}
+
+void SamplerEditor::appearanceChanged()
+{
+    theme::save();
+    lookAndFeel.applyColours();
+
+    for (auto& page : pages)
+        page->appearanceChanged();
+
+    timeline.appearanceChanged();
+    sendLookAndFeelChange();          // repaints every component, including cached images
+    resized();
+}
+
 // ---- layout -----------------------------------------------------------------
 void SamplerEditor::resized()
 {
@@ -426,6 +616,8 @@ void SamplerEditor::resized()
     top.removeFromRight (gap);
 #endif
     playButton.setBounds (top.removeFromRight (buttonW));
+    top.removeFromRight (gap);
+    styleButton.setBounds (top.removeFromRight (juce::jmin (70, buttonW)));
     top.removeFromRight (gap);
     tabs.setBounds (top);
 
@@ -483,25 +675,23 @@ void SamplerEditor::layoutOverlay()
 
 void SamplerEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::background);
+    theme::windowBackground (g, getLocalBounds());
 
-    g.setColour (theme::subtle);
-    g.setFont (juce::FontOptions (13.0f));
-    g.drawText ("SCALE", scaleLabelArea, juce::Justification::centredLeft, false);
-    g.drawText ("RATE", rateLabelArea, juce::Justification::centredLeft, false);
+    g.setColour (theme::windowText());
+    g.setFont (theme::font (12.0f));
+    g.drawText ("Scale:", scaleLabelArea, juce::Justification::centredLeft, false);
+    g.drawText ("Rate", rateLabelArea, juce::Justification::centredLeft, false);
 
-    g.setFont (juce::FontOptions (juce::jlimit (12.0f, 15.0f, (float) statusArea.getHeight() * 0.62f)));
-
+    g.setFont (theme::font (juce::jlimit (11.0f, 13.0f, (float) statusArea.getHeight() * 0.55f)));
     auto area = statusArea;
 
     if (area.getWidth() > 640)
     {
-        g.setColour (theme::subtle);
-        g.drawText ("MIDI notes work like Play", area.removeFromRight (260),
-                    juce::Justification::centredRight, true);
+        g.setColour (theme::windowSubtle());
+        g.drawText ("MIDI notes work like Play", area.removeFromRight (260), juce::Justification::centredRight, true);
     }
 
-    g.setColour (focusedPage().isStatusWarning() ? theme::warning : theme::subtle);
+    g.setColour (focusedPage().isStatusWarning() ? theme::warning : theme::windowSubtle());
     g.drawText (juce::String (layercfg::kTabNames[activeTab]) + " " + juce::String (layercfg::cellOf (focusedCell) + 1) + ":  "
                     + focusedPage().getStatusText(), area,
                 juce::Justification::centredLeft, true);

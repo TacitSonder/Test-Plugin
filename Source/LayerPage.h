@@ -37,6 +37,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
     void setFocused (bool b)                    { if (b != focused) { focused = b; repaint(); } }   // target of undo / status line
     void paint (juce::Graphics&) override;
+    void appearanceChanged();
 
     void resized() override;
 
@@ -60,6 +61,8 @@ private:
     juce::String statusText;
     bool statusIsWarning = false;
     bool focused = false;
+    juce::Rectangle<int> controlsArea;
+    void layoutControls();
     bool hovering = false;                      // over the waveform: show the file being edited
     juce::uint64 shownShot = 0;
     int shownSlot = 0;

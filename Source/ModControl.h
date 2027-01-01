@@ -7,7 +7,7 @@
 
 #include <functional>
 
-// "ENV  (o)  KNOB" toggle.
+// The "Envelope" checkbox: off = the slider is used.
 class ModeSwitch : public juce::Component
 {
 public:
@@ -25,7 +25,7 @@ private:
     juce::Colour accent { 0xff4fc3f7 };
 };
 
-// The big knob: double-click the number in the middle to type a value, the ring to reset.
+// The SPEED / LEVEL slider: double-click or Alt-click resets. Typing: double-click the value.
 class Knob : public juce::Slider
 {
 public:
@@ -43,18 +43,9 @@ public:
         }
     }
 
-    void mouseDoubleClick (const juce::MouseEvent& e) override
+    void mouseDoubleClick (const juce::MouseEvent&) override
     {
-        const float radius = (float) juce::jmin (getWidth(), getHeight()) * 0.5f;
-
-        if (e.position.getDistanceFrom (getLocalBounds().toFloat().getCentre()) < radius * 0.55f)
-        {
-            if (onType) onType();
-        }
-        else if (onReset)
-        {
-            onReset();
-        }
+        if (onReset) onReset();
     }
 };
 
@@ -72,6 +63,8 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;   // on the value: type it
+    bool isEnvelopeMode() const noexcept      { return param.isEnvelopeMode(); }
 
 private:
     void applyMode (bool envelopeMode);
@@ -87,7 +80,7 @@ private:
     juce::Label entry;                                // shown only while typing
     EnvelopeEditor editor;
     ModeSwitch modeSwitch;
-    juce::Rectangle<int> titleArea;
+    juce::Rectangle<int> titleArea, valueArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ModControl)
 };

@@ -64,9 +64,9 @@ void PerfOverlay::paint (juce::Graphics& g)
     {
         const auto& line = lines[i];
 
-        if (i == 0)                         g.setColour (monitor.getOverruns() > 0 ? theme::danger : theme::accent);
-        else if (i == 1 || line.startsWith ("--")) g.setColour (theme::subtle);
-        else                                g.setColour (theme::text);
+        if (i == 0)                         g.setColour (monitor.getOverruns() > 0 ? juce::Colour (0xffff6b6b) : juce::Colour (0xff6fc3ff));
+        else if (i == 1 || line.startsWith ("--")) g.setColour (juce::Colours::white.withAlpha (0.55f));
+        else                                g.setColour (juce::Colours::white);
 
         g.drawText (line, kPadding, y, getWidth() - 2 * kPadding, lineH,
                     juce::Justification::centredLeft, false);

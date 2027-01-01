@@ -8,7 +8,7 @@ FileMenuItem::FileMenuItem (juce::String l, std::function<void()> cb)
 
 void FileMenuItem::getIdealSize (int& idealWidth, int& idealHeight)
 {
-    idealWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (15.0f)), label)
+    idealWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (theme::font (15.0f)), label)
                  + 24 + kCloseZoneWidth;
     idealHeight = kRowHeight;
 }
@@ -28,7 +28,7 @@ void FileMenuItem::paint (juce::Graphics& g)
 
     g.setColour (findColour (highlighted ? juce::PopupMenu::highlightedTextColourId
                                          : juce::PopupMenu::textColourId));
-    g.setFont (juce::FontOptions (15.0f));
+    g.setFont (theme::font (15.0f));
     g.drawText (label, r.withTrimmedLeft (12).withTrimmedRight (6), juce::Justification::centredLeft, true);
 
     // the "x": a round hover background and two crossing lines

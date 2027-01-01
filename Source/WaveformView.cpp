@@ -61,7 +61,7 @@ void WaveformView::updateInfo()
             info = "x" + juce::String (speedScale, 2) + "  " + juce::String (juce::Decibels::gainToDecibels (gainScale), 1) + " dB   |   " + info;
     }
 
-    infoWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (13.0f)), info);
+    infoWidth = juce::GlyphArrangement::getStringWidthInt (juce::Font (theme::font (13.0f)), info);
 }
 
 void WaveformView::setDropHighlight (bool shouldHighlight)
@@ -122,42 +122,39 @@ void WaveformView::paint (juce::Graphics& g)
 {
     perf::ScopedTimer timer (perfMon, perf::Id::WaveformPaint);
 
-    g.fillAll (theme::background);
-
     const auto bounds = getLocalBounds().toFloat();
-    g.setColour (theme::panel);
-    g.fillRoundedRectangle (bounds.reduced (1.0f), 6.0f);
-    g.setColour (dropHighlight ? accent : theme::outline);
-    g.drawRoundedRectangle (bounds.reduced (dropHighlight ? 1.5f : 0.5f), 6.0f, dropHighlight ? 2.5f : 1.0f);
+    const auto ink = theme::textOn (theme::appearance.waveBg);       // readable on any lane colour
+    theme::lane (g, bounds);
+    g.setColour (dropHighlight ? theme::accent : juce::Colour (0xff7d7d7d));
+    g.drawRect (bounds, dropHighlight ? 2.5f : 1.0f);
 
     if (sample == nullptr)
     {
-        g.setColour (dropHighlight ? accent : theme::subtle);
-        g.setFont (juce::FontOptions (juce::jlimit (14.0f, 26.0f, (float) getHeight() / 12.0f)));
-        g.drawFittedText ("Drop up to 8 audio files here", getLocalBounds().reduced (20),
-                          juce::Justification::centred, 2);
+        g.setColour (ink.withAlpha (0.55f));
+        g.setFont (theme::font (juce::jlimit (12.0f, 16.0f, (float) getHeight() / 12.0f)));
+        g.drawFittedText ("Drop up to 8 audio files here", getLocalBounds().reduced (20), juce::Justification::centred, 2);
         return;
     }
 
     const float margin = waveArea.getX();
-    g.setColour (theme::subtle);
-    g.setFont (juce::FontOptions (13.0f));
+    g.setColour (ink.withAlpha (0.8f));
+    g.setFont (theme::font (11.0f));
     g.drawText (info, juce::Rectangle<float> (margin, margin - 2.0f, bounds.getWidth() - 2.0f * margin, 18.0f),
                 juce::Justification::centredLeft, true);
 
-    g.setColour (theme::outline);
-    g.drawHorizontalLine ((int) waveArea.getCentreY(), waveArea.getX(), waveArea.getRight());
+    g.setColour (accent.withAlpha (0.8f));
+    g.fillRect (waveArea.getX(), waveArea.getCentreY() - 0.5f, waveArea.getWidth(), 1.0f);
+
+    const juce::Graphics::ScopedSaveState state (g);
+    g.reduceClipRegion (waveArea.toNearestInt());
+    const auto shape = juce::AffineTransform::scale (getStretch(), gainScale, waveArea.getX(), waveArea.getCentreY());
+
+    if (theme::appearance.shadow)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.18f));
+        g.fillPath (path, shape.translated (1.5f, 2.5f));
+    }
 
     g.setColour (accent);
-
-    if (gainScale == 1.0f && speedScale == 1.0f)
-    {
-        g.fillPath (path);
-    }
-    else
-    {
-        const juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (waveArea.toNearestInt());
-        g.fillPath (path, juce::AffineTransform::scale (getStretch(), gainScale, waveArea.getX(), waveArea.getCentreY()));
-    }
+    g.fillPath (path, shape);
 }

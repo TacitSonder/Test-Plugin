@@ -45,7 +45,7 @@ void EnvelopeEditor::paint (juce::Graphics& g)
 {
     perf::ScopedTimer timer (perfMon, perf::Id::EnvPaint);
 
-    g.fillAll (theme::background);
+    g.fillAll (theme::appearance.window);
     g.setColour (theme::panel);
     g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 4.0f);
 
@@ -53,7 +53,7 @@ void EnvelopeEditor::paint (juce::Graphics& g)
     auto gridStep = [] (float range) { for (const float s : { 0.25f, 0.1f, 0.05f, 0.025f, 0.01f }) if (s <= range * 0.26f) return s; return 0.005f; };
     const float sx = gridStep (vx1 - vx0), sy = gridStep (vy1 - vy0);
     const bool zoomed = isZoomed();
-    g.setFont (juce::FontOptions (10.0f));
+    g.setFont (theme::font (10.0f));
     const int labelEvery = juce::jmax (1, (int) std::ceil (36.0f / (sx / (vx1 - vx0) * area.getWidth())));
 
     for (int k = (int) std::ceil (vx0 / sx - 1.0e-4f); (float) k * sx <= vx1 + 1.0e-4f; ++k)
@@ -107,7 +107,7 @@ void EnvelopeEditor::paint (juce::Graphics& g)
     {
         const auto& p = env.pts[(size_t) dragIndex];
         g.setColour (juce::Colours::white);
-        g.setFont (juce::FontOptions (11.0f));
+        g.setFont (theme::font (11.0f));
         g.drawText ("x " + juce::String (juce::roundToInt (p.x * 100.0f)) + "%   y " + (yLabel ? yLabel (p.y) : juce::String (p.y, 2)),
                     area.withHeight (14.0f), juce::Justification::centredRight, false);
     }

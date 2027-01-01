@@ -105,7 +105,7 @@ void SelectionOverlay::paint (juce::Graphics& g)
         full ? juce::String ("drag to select")                                          : s0 + " - " + s1 + " s"
     };
 
-    const juce::Font font { juce::FontOptions (13.0f) };
+    const juce::Font font { theme::font (13.0f) };
     const int available = (int) area.getWidth() - waveform.getInfoWidth() - 24;
 
     for (const auto& text : candidates)

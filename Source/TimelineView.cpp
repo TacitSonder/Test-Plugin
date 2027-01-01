@@ -78,6 +78,15 @@ void TimelineView::setVariation (int layer, float gain, float speed)
     repaint();
 }
 
+void TimelineView::appearanceChanged()
+{
+    for (int i = 0; i < layercfg::kCount; ++i)
+        layers[(size_t) i].colour = theme::cellColour (layercfg::tabOf (i), layercfg::cellOf (i));
+
+    ghostsStale = ghostsUrgent = true;
+    repaint();
+}
+
 void TimelineView::setAudibleMask (juce::uint32 mask)
 {
     if (mask != audibleMask)
@@ -196,8 +205,8 @@ void TimelineView::renderGhosts (float pixelScale)
 
     juce::Graphics g (ghosts);
     g.addTransform (juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY()).scaled (pixelScale));
-    g.fillAll (theme::panel);
-    g.setColour (theme::outline);
+    theme::lane (g, waveArea);
+    g.setColour (theme::textOn (theme::appearance.waveBg).withAlpha (0.25f));
     g.fillRect (waveArea.getX(), waveArea.getCentreY(), waveArea.getWidth(), 1.0f);
 
     for (int i = 0; i < layercfg::kCount; ++i)
@@ -243,7 +252,7 @@ void TimelineView::paint (juce::Graphics& g)
 
     if (clip.intersects (rulerArea))
     {
-        g.fillAll (theme::background);
+        theme::windowBackground (g, getLocalBounds());
         const auto bounds = getLocalBounds().toFloat();
         g.setColour (theme::panel);
         g.fillRoundedRectangle (bounds.reduced (1.0f), 6.0f);
@@ -252,7 +261,7 @@ void TimelineView::paint (juce::Graphics& g)
 
         // ruler: ticks at 1/2/5 x 10^n ms, at least 70 px apart
         const double step = waveform::niceTickStepMs ((double) scaleMs, (double) waveArea.getWidth(), 70.0);
-        g.setFont (juce::FontOptions (12.0f));
+        g.setFont (theme::font (12.0f));
 
         for (double t = 0.0; t <= (double) scaleMs + 1.0e-6; t += step)
         {
@@ -286,19 +295,27 @@ void TimelineView::paint (juce::Graphics& g)
         {
             if (! l.path.isEmpty())
             {
+                const auto at = juce::AffineTransform::translation (msToX ((double) l.delayMs) - waveArea.getX(), 0.0f);
+
+                if (theme::appearance.shadow && ! followingShots && alpha > 0.5f)   // skipped during random bursts
+                {
+                    g.setColour (juce::Colours::black.withAlpha (0.14f));
+                    g.fillPath (l.path, at.translated (1.5f, 2.5f));
+                }
+
                 g.setColour (l.colour.withAlpha (alpha));
-                g.fillPath (l.path, juce::AffineTransform::translation (msToX ((double) l.delayMs) - waveArea.getX(), 0.0f));
+                g.fillPath (l.path, at);
             }
         };
 
         for (int c = layercfg::kCellsPerTab - 1; c >= 0; --c)  // open tab: cell 1 on top
             drawWave (layers[(size_t) (first + c)], (audibleMask & (1u << (first + c))) != 0 ? 0.75f : 0.15f);
 
-        g.setColour (juce::Colours::white.withAlpha (0.9f));              // trigger moment (t = 0)
+        g.setColour (theme::textOn (theme::appearance.waveBg));             // trigger moment (t = 0)
         g.fillRect (waveArea.getX(), waveArea.getY(), 1.5f, waveArea.getHeight());
 
         // legend: a chip per cell of the open tab, bottom left
-        g.setFont (juce::FontOptions (11.0f));
+        g.setFont (theme::font (11.0f));
         for (int c = 0; c < layercfg::kCellsPerTab; ++c)
         {
             const auto& l = layers[(size_t) (first + c)];
@@ -319,7 +336,7 @@ void TimelineView::paint (juce::Graphics& g)
         const auto& l = layers[(size_t) i];
         const auto& row = rows[(size_t) c];
 
-        g.setColour (theme::background);
+        g.setColour (c % 2 == 0 ? juce::Colour (0xffedf3fe) : theme::panel);       // list stripes
         g.fillRoundedRectangle (row, 7.0f);
         g.setColour (theme::outline);
         g.drawRoundedRectangle (row.reduced (0.5f), 7.0f, 1.0f);
@@ -331,7 +348,7 @@ void TimelineView::paint (juce::Graphics& g)
             g.fillRoundedRectangle (juce::Rectangle<float> (tx, row.getY(), kThumbWidth, row.getHeight()).reduced (1.0f), 6.0f);
 
             g.setColour (theme::subtle);
-            g.setFont (juce::FontOptions (12.0f));
+            g.setFont (theme::font (12.0f));
             const juce::String text (l.name + "  delay " + juce::String (juce::roundToInt (l.delayMs)) + " ms"
                                      + (afterRelease ? " after release" : ""));
             const bool right = tx + kThumbWidth + 220.0f < row.getRight();
