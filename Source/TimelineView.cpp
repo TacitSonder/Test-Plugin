@@ -205,8 +205,9 @@ void TimelineView::renderGhosts (float pixelScale)
 
     juce::Graphics g (ghosts);
     g.addTransform (juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY()).scaled (pixelScale));
-    theme::lane (g, waveArea);
-    g.setColour (theme::textOn (theme::appearance.waveBg).withAlpha (0.25f));
+    g.setColour (juce::Colour (0xff0c0e11));
+    g.fillRect (waveArea);
+    g.setColour (juce::Colour (0xff2a7fd0));
     g.fillRect (waveArea.getX(), waveArea.getCentreY(), waveArea.getWidth(), 1.0f);
 
     for (int i = 0; i < layercfg::kCount; ++i)
@@ -253,32 +254,28 @@ void TimelineView::paint (juce::Graphics& g)
     if (clip.intersects (rulerArea))
     {
         theme::windowBackground (g, getLocalBounds());
-        const auto bounds = getLocalBounds().toFloat();
-        g.setColour (theme::panel);
-        g.fillRoundedRectangle (bounds.reduced (1.0f), 6.0f);
-        g.setColour (theme::outline);
-        g.drawRoundedRectangle (bounds.reduced (0.5f), 6.0f, 1.0f);
+        theme::module (g, getLocalBounds(), theme::panel);
+        g.setColour (juce::Colour (0xff1f5a3a));
+        g.fillRect (rulerArea.withTrimmedTop (3.0f));
 
         // ruler: ticks at 1/2/5 x 10^n ms, at least 70 px apart
-        const double step = waveform::niceTickStepMs ((double) scaleMs, (double) waveArea.getWidth(), 70.0);
+        const double step = waveform::niceTickStepMs ((double) scaleMs, (double) waveArea.getWidth(), 90.0);
         g.setFont (theme::font (12.0f));
 
         for (double t = 0.0; t <= (double) scaleMs + 1.0e-6; t += step)
         {
             const float x = msToX (t);
-            g.setColour (theme::outline);
-            g.fillRect (x - 0.5f, rulerArea.getBottom() - 6.0f, 1.0f, 6.0f);
+            g.setColour (juce::Colour (0xff39a566));
+            g.fillRect (x - 0.5f, rulerArea.getY() + 3.0f, 1.0f, rulerArea.getHeight() - 3.0f);
 
             if (x + 28.0f < waveArea.getRight() - 26.0f)          // leave room for the unit label
             {
-                g.setColour (theme::subtle);
-                g.drawText (juce::String (juce::roundToInt (t)), juce::Rectangle<float> (x - 28.0f, rulerArea.getY(), 56.0f, rulerArea.getHeight() - 6.0f),
-                            juce::Justification::centred, false);
+                g.setColour (theme::yellow);
+                g.drawText (juce::String::formatted ("00:%06.3f", t / 1000.0), juce::Rectangle<float> (x + 4.0f, rulerArea.getY() + 3.0f, 62.0f, rulerArea.getHeight() - 3.0f),
+                            juce::Justification::centredLeft, false);
             }
         }
 
-        g.setColour (theme::subtle);
-        g.drawText ("ms", rulerArea.withLeft (rulerArea.getRight() - 26.0f), juce::Justification::centredRight, false);
     }
 
     // waveforms of all layers, each shifted by its own delay; the active layer is drawn last (on top)
@@ -311,8 +308,17 @@ void TimelineView::paint (juce::Graphics& g)
         for (int c = layercfg::kCellsPerTab - 1; c >= 0; --c)  // open tab: cell 1 on top
             drawWave (layers[(size_t) (first + c)], (audibleMask & (1u << (first + c))) != 0 ? 0.75f : 0.15f);
 
-        g.setColour (theme::textOn (theme::appearance.waveBg));             // trigger moment (t = 0)
+        g.setColour (juce::Colours::white.withAlpha (0.9f));             // trigger moment (t = 0)
         g.fillRect (waveArea.getX(), waveArea.getY(), 1.5f, waveArea.getHeight());
+
+        for (int c = 0; c < layercfg::kCellsPerTab; ++c)   // where each sound starts
+        {
+            const auto& l = layers[(size_t) (first + c)];
+            if (l.sample == nullptr)
+                continue;
+            g.setColour (theme::yellow);
+            g.fillRect (msToX ((double) l.delayMs), waveArea.getY(), 2.0f, waveArea.getHeight());
+        }
 
         // legend: a chip per cell of the open tab, bottom left
         g.setFont (theme::font (11.0f));
@@ -336,7 +342,7 @@ void TimelineView::paint (juce::Graphics& g)
         const auto& l = layers[(size_t) i];
         const auto& row = rows[(size_t) c];
 
-        g.setColour (c % 2 == 0 ? juce::Colour (0xffedf3fe) : theme::panel);       // list stripes
+        g.setColour (juce::Colour (0xff1b1e23));
         g.fillRoundedRectangle (row, 7.0f);
         g.setColour (theme::outline);
         g.drawRoundedRectangle (row.reduced (0.5f), 7.0f, 1.0f);

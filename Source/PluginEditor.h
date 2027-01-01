@@ -21,6 +21,7 @@ public:
 
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool isMouseOver, bool isMouseDown) override;
     void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool isMouseOver, bool isMouseDown) override;
+    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float startAngle, float endAngle, juce::Slider&) override;
     void drawComboBox (juce::Graphics&, int w, int h, bool isDown, int, int, int, int, juce::ComboBox&) override;
     void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
@@ -137,7 +138,7 @@ private:
     juce::TextButton oneShotButton { "One shot" }, burstButton { "Burst" };
     juce::Slider rateSlider;
     juce::ToggleButton tailToggle { "TAIL fires on release" };
-    juce::ToggleButton randomSampleButton { "Random sample" }, randomModButton { "Random lvl/speed" };
+    juce::TextButton randomSampleButton { "Random item" }, randomModButton { "Random lvl/speed" };
     juce::TextButton styleButton { "Style" };
     std::array<juce::TextButton*, (size_t) layercfg::kTabs> tabMuteButtons {}, tabSoloButtons {};   // owned by the tabs
     juce::TextButton perfButton { "Perf" };
@@ -147,7 +148,7 @@ private:
     PerfOverlay overlay;
 
     int activeTab = 0, focusedCell = 0, dropCell = -1;
-    juce::Rectangle<int> statusArea, scaleLabelArea, rateLabelArea, contentArea;
+    juce::Rectangle<int> statusArea, scaleLabelArea, titleArea, contentArea;
 
     juce::StringArray lastDragFiles;     // caches isInterestedInFileDrag (called on every mouse move)
     bool lastDragResult = false;

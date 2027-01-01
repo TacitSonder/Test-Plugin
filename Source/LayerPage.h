@@ -24,6 +24,14 @@ public:
     std::function<void()> onMuteSoloChanged;
     void setRandomActive (bool b)               { speedControl.setRandomActive (b); levelControl.setRandomActive (b); }
 
+    // The focused cell's editor: where its parts go.
+    struct Detail { juce::Rectangle<int> title, wave, speed, level, burst, tail, envelope; };
+    static Detail layoutDetail (juce::Rectangle<int>, bool tailTab);   // only TAIL has the tail module
+    // Both in this component's coordinates.
+    void setAreas (juce::Rectangle<int> slot, juce::Rectangle<int> detail);
+    bool hitTest (int x, int y) override;
+    bool containsCell (juce::Point<int> inParent) { const auto p = inParent - getPosition(); return hitTest (p.x, p.y); }
+
     SampleLibrary& getLibrary() noexcept        { return library; }
     const juce::String& getStatusText() const noexcept { return statusText; }
     bool isStatusWarning() const noexcept       { return statusIsWarning; }
@@ -35,7 +43,7 @@ public:
     void visibilityChanged() override           { updateDisplay(); }
     void mouseEnter (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
-    void setFocused (bool b)                    { if (b != focused) { focused = b; repaint(); } }   // target of undo / status line
+    void setFocused (bool b);   // target of undo / status line
     void paint (juce::Graphics&) override;
     void appearanceChanged();
 
@@ -61,8 +69,13 @@ private:
     juce::String statusText;
     bool statusIsWarning = false;
     bool focused = false;
-    juce::Rectangle<int> controlsArea;
-    void layoutControls();
+    juce::Rectangle<int> slotArea, detailArea;
+    juce::Slider fader;                                  // level, in the slot list
+    juce::TextButton speedEnvButton { "Spd env" }, levelEnvButton { "Lvl env" };
+    juce::TextButton speedTab { "Speed envelope" }, levelTab { "Level envelope" };
+    bool showLevelEnvelope = true;                       // which envelope the panel shows
+    void showEnvelope (bool level);
+    void updateDetail();
     bool hovering = false;                      // over the waveform: show the file being edited
     juce::uint64 shownShot = 0;
     int shownSlot = 0;

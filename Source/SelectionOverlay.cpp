@@ -61,23 +61,29 @@ void SelectionOverlay::paint (juce::Graphics& g)
 
     if (! full)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.55f));                     // dim what will not play
+        g.setColour (juce::Colours::black.withAlpha (0.28f));                     // dim what will not play
         g.fillRect (area.getX(), area.getY(), cs - area.getX(), area.getHeight());
         g.fillRect (ce, area.getY(), area.getRight() - ce, area.getHeight());
 
-        g.setColour (accent.withAlpha (0.10f));                            // tint what will play
+        g.setColour (theme::accent.withAlpha (0.22f));                     // tint what will play
         g.fillRect (cs, area.getY(), ce - cs, area.getHeight());
     }
 
     // edges (only when inside the visible part) with a small grip on top
-    g.setColour (full ? theme::subtle.withAlpha (0.55f) : accent);
+    g.setColour (full ? theme::danger.withAlpha (0.65f) : accent);
     for (const float x : { xs, xe })
     {
         if (x < area.getX() - 0.5f || x > area.getRight() + 0.5f)
             continue;
 
-        g.fillRect (x - 0.5f, area.getY(), 1.0f, area.getHeight());
-        g.fillRect (x - 3.0f, area.getY(), 6.0f, 5.0f);
+        g.fillRect (x - 0.75f, area.getY(), 1.5f, area.getHeight());
+
+        const auto flag = juce::Rectangle<float> (13.0f, 15.0f).withCentre ({ x, area.getCentreY() });
+        g.fillRoundedRectangle (flag, 2.0f);
+        g.setColour (juce::Colours::white);
+        g.setFont (theme::font (10.5f, juce::Font::bold));
+        g.drawText (x == xs ? "S" : "E", flag, juce::Justification::centred, false);
+        g.setColour (full ? theme::danger.withAlpha (0.65f) : accent);
     }
 
     const bool zoomed = waveform.isZoomed();
@@ -105,7 +111,7 @@ void SelectionOverlay::paint (juce::Graphics& g)
         full ? juce::String ("drag to select")                                          : s0 + " - " + s1 + " s"
     };
 
-    const juce::Font font { theme::font (13.0f) };
+    const juce::Font font { theme::font (12.0f) };
     const int available = (int) area.getWidth() - waveform.getInfoWidth() - 24;
 
     for (const auto& text : candidates)
@@ -113,7 +119,7 @@ void SelectionOverlay::paint (juce::Graphics& g)
         if (text.isNotEmpty() && juce::GlyphArrangement::getStringWidthInt (font, text) <= available)
         {
             g.setFont (font);
-            g.setColour (full ? theme::subtle.withAlpha (0.7f) : accent);
+            g.setColour (theme::textOn (theme::appearance.waveBg).withAlpha (full ? 0.6f : 0.9f));
             g.drawText (text, juce::Rectangle<float> (area.getX(), area.getY() - 20.0f, area.getWidth(), 18.0f),
                         juce::Justification::centredRight, false);
             break;

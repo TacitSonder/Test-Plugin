@@ -83,7 +83,7 @@ void WaveformView::rebuildPath()
     perf::ScopedTimer timer (perfMon, perf::Id::WaveformPath);
 
     const float margin = (float) juce::jlimit (6, 16, juce::jmin (getWidth(), getHeight()) / 25);
-    waveArea = getLocalBounds().toFloat().reduced (margin).withTrimmedTop (22.0f);
+    waveArea = getLocalBounds().toFloat().reduced (margin).withTrimmedTop (36.0f);
 
     path.clear();
 
@@ -136,10 +136,36 @@ void WaveformView::paint (juce::Graphics& g)
         return;
     }
 
+    // timecode ruler over the part of the file on screen
+    const auto ruler = bounds.reduced (1.0f).withHeight (17.0f);
+    g.setColour (juce::Colour (0xff1f5a3a));
+    g.fillRect (ruler);
+    const double rate = sample->sampleRate, t0 = viewStart / rate, span = juce::jmax (1.0e-6, viewLen / rate);
+    const double pxPerSec = (double) waveArea.getWidth() * (double) getStretch() / span;
+    double step = 600.0;
+    for (const double c : { 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0 })
+        if (c * pxPerSec >= 90.0) { step = c; break; }
+
+    g.setFont (theme::font (11.0f));
+    for (double t = std::ceil (t0 / step) * step; ; t += step)
+    {
+        const float x = waveArea.getX() + (float) ((t - t0) * pxPerSec);
+        if (x > ruler.getRight() - 4.0f)
+            break;
+        g.setColour (juce::Colour (0xff39a566));
+        g.fillRect (x, ruler.getY(), 1.0f, ruler.getHeight());
+        if (x + 60.0f < ruler.getRight())
+        {
+            g.setColour (theme::yellow);
+            g.drawText (juce::String::formatted ("%02d:%06.3f", (int) (t / 60.0), std::fmod (t, 60.0)),
+                        juce::Rectangle<float> (x + 4.0f, ruler.getY(), 60.0f, ruler.getHeight()), juce::Justification::centredLeft, false);
+        }
+    }
+
     const float margin = waveArea.getX();
     g.setColour (ink.withAlpha (0.8f));
     g.setFont (theme::font (11.0f));
-    g.drawText (info, juce::Rectangle<float> (margin, margin - 2.0f, bounds.getWidth() - 2.0f * margin, 18.0f),
+    g.drawText (info, juce::Rectangle<float> (margin, waveArea.getY() - 20.0f, bounds.getWidth() - 2.0f * margin, 18.0f),
                 juce::Justification::centredLeft, true);
 
     g.setColour (accent.withAlpha (0.8f));

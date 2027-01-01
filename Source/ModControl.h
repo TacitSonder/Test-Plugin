@@ -18,7 +18,8 @@ public:
     bool isEnvelopeMode() const noexcept  { return envelopeMode; }
 
     void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override { click(); }
+    void click();
 
 private:
     bool envelopeMode = false;
@@ -59,7 +60,10 @@ public:
     std::function<void()> onChange;                   // the ModParam was changed (or re-read)
     void refresh();                                   // re-read everything from the ModParam
     void setAccent (juce::Colour c);                  // the layer's colour: knob arc, envelope, switch
-    void setRandomActive (bool);                      // is level / speed randomisation switched on?
+    void setRandomActive (bool);
+    EnvelopeEditor& getEditor() noexcept      { return editor; }     // placed by the owner
+    juce::NormalisableRange<double> getKnobRange() { return knob.getNormalisableRange(); }
+    void toggleEnvelope()                     { modeSwitch.click(); }                      // is level / speed randomisation switched on?
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -68,8 +72,11 @@ public:
 
 private:
     void applyMode (bool envelopeMode);
-    void typeValue();
+public:
     void setTypedValue (const juce::String&);
+
+private:
+    void typeValue();
     void updateRangeArc();
     void changed()                                    { if (onChange) onChange(); }
 
@@ -80,7 +87,7 @@ private:
     juce::Label entry;                                // shown only while typing
     EnvelopeEditor editor;
     ModeSwitch modeSwitch;
-    juce::Rectangle<int> titleArea, valueArea;
+    juce::Rectangle<int> titleArea, valueArea, randomArea, labelArea, randomLabelArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ModControl)
 };

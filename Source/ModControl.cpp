@@ -3,13 +3,10 @@
 
 void ModeSwitch::paint (juce::Graphics& g)
 {
-    theme::checkBox (g, { 2.0f, ((float) getHeight() - 14.0f) * 0.5f, 14.0f, 14.0f }, envelopeMode);
-    g.setColour (theme::windowText());
-    g.setFont (theme::font (11.5f));
-    g.drawText ("Envelope", getLocalBounds().withTrimmedLeft (20), juce::Justification::centredLeft, false);
+    theme::powerIcon (g, getLocalBounds().toFloat().getCentre().translated (0.0f, 1.0f), envelopeMode);
 }
 
-void ModeSwitch::mouseDown (const juce::MouseEvent&)
+void ModeSwitch::click()
 {
     envelopeMode = ! envelopeMode;
     repaint();
@@ -21,7 +18,8 @@ void ModeSwitch::mouseDown (const juce::MouseEvent&)
 // -----------------------------------------------------------------------------
 ModControl::ModControl (const juce::String& t, ModParam& p, perf::Monitor& pm) : title (t), param (p), editor (pm)
 {
-    knob.setSliderStyle (juce::Slider::LinearHorizontal);
+    knob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    knob.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
     knob.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     const bool isLevel = param.getKind() == ModParam::Kind::Level;
     const double lowest = (double) param.getMin();
@@ -54,17 +52,19 @@ ModControl::ModControl (const juce::String& t, ModParam& p, perf::Monitor& pm) :
     knob.onType = [this] { typeValue(); };
     addAndMakeVisible (knob);
 
-    rangeBar.setSliderStyle (juce::Slider::LinearBar);
+    rangeBar.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    rangeBar.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+    rangeBar.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     rangeBar.setRange (0.0, (double) ModParam::kMaxRandomRange, 0.1);
     rangeBar.setSkewFactorFromMidPoint (4.0);               // fine control for small ranges
     rangeBar.setDoubleClickReturnValue (true, 0.0);
     rangeBar.textFromValueFunction = [isLevel] (double v)
     {
-        return v <= 0.0 ? juce::String ("RND off")
-                        : "RND " + juce::String::charToString ((juce::juce_wchar) 0x00b1) + juce::String (v, 1) + (isLevel ? " dB" : " st");
+        return v <= 0.0 ? juce::String ("off")
+                        : juce::String::charToString ((juce::juce_wchar) 0x00b1) + juce::String (v, 1) + (isLevel ? " dB" : " st");
     };
-    rangeBar.setTooltip ("Random range on each play: drag sideways, double-click for off");
-    rangeBar.onValueChange = [this] { param.setRandomRange ((float) rangeBar.getValue()); updateRangeArc(); };
+    rangeBar.setTooltip ("Random range on each play: drag, double-click for off");
+    rangeBar.onValueChange = [this] { param.setRandomRange ((float) rangeBar.getValue()); updateRangeArc(); repaint(); };
     addAndMakeVisible (rangeBar);
 
     entry.setJustificationType (juce::Justification::centred);
@@ -73,7 +73,14 @@ ModControl::ModControl (const juce::String& t, ModParam& p, perf::Monitor& pm) :
     entry.onEditorHide = [this] { entry.setVisible (false); };
     addChildComponent (entry);
 
-    editor.onChanged = [this] (const mod::Envelope& e) { param.setEnvelope (e); changed(); };
+    editor.onChanged = [this] (const mod::Envelope& e)
+    {
+        param.setEnvelope (e);
+        if (! param.isEnvelopeMode())           // editing an envelope switches it on
+            modeSwitch.click();
+        else
+            changed();
+    };
     editor.defaultEnvelope = [this] { return param.getDefaultEnvelope(); };
     editor.yLabel = [this] (float n)
     {
@@ -82,7 +89,6 @@ ModControl::ModControl (const juce::String& t, ModParam& p, perf::Monitor& pm) :
             return "x" + juce::String (u, 2);
         return u <= param.getMin() + 1.0e-3f ? juce::String ("-inf") : juce::String (u, 1) + " dB";
     };
-    addChildComponent (editor);
 
     modeSwitch.onChange = [this] (bool env) { param.setEnvelopeMode (env); applyMode (env); changed(); };
     addAndMakeVisible (modeSwitch);
@@ -105,7 +111,8 @@ void ModControl::refresh()
 void ModControl::setAccent (juce::Colour c)
 {
     rangeBar.setColour (juce::Slider::textBoxTextColourId, theme::text);       // the bar is white
-    rangeBar.setColour (juce::Slider::trackColourId, c.withAlpha (0.35f));
+    knob.setColour (juce::Slider::rotarySliderFillColourId, c);
+    rangeBar.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (0xff5ac8e8));
     editor.setAccent (c);
     modeSwitch.setAccent (c);
     knob.repaint();
@@ -167,38 +174,45 @@ void ModControl::setTypedValue (const juce::String& text)
 
 void ModControl::applyMode (bool envelopeMode)
 {
-    knob.setVisible (! envelopeMode);
-    editor.setVisible (envelopeMode);
+    knob.setAlpha (envelopeMode ? 0.4f : 1.0f);          // the envelope is in charge
     repaint();
 }
 
 void ModControl::paint (juce::Graphics& g)
 {
-    g.setColour (theme::windowText());
-    g.setFont (theme::font (12.0f));
-    g.drawText (title.substring (0, 1) + title.substring (1).toLowerCase() + ":", titleArea, juce::Justification::centredLeft, false);
+    theme::module (g, getLocalBounds());
+    g.setColour (theme::panel);
+    g.fillRect (titleArea);
+    g.setColour (theme::text);
+    g.setFont (theme::font (12.5f, juce::Font::bold));
+    g.drawText (title, titleArea.withTrimmedLeft (24), juce::Justification::centredLeft, false);
 
-    if (! param.isEnvelopeMode())
-        g.drawText (knob.getTextFromValue (knob.getValue()), valueArea, juce::Justification::centredRight, false);
+    g.setFont (theme::font (11.5f, juce::Font::bold));
+    g.drawText (title.substring (0, 1) + title.substring (1).toLowerCase(), labelArea, juce::Justification::centred, false);
+    g.drawText ("Random", randomLabelArea, juce::Justification::centred, false);
+    g.setColour (theme::orange);
+    g.setFont (theme::font (11.5f));
+    g.drawText (knob.getTextFromValue (knob.getValue()), valueArea, juce::Justification::centred, false);
+    g.drawText (rangeBar.getTextFromValue (rangeBar.getValue()), randomArea, juce::Justification::centred, false);
 }
 
 void ModControl::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (! param.isEnvelopeMode() && valueArea.contains (e.getPosition()))
+    if (valueArea.contains (e.getPosition()))
         typeValue();
 }
 
 void ModControl::resized()
 {
-    auto r = getLocalBounds().reduced (4, 0);
-    auto bottom = r.removeFromBottom (18);
-    modeSwitch.setBounds (bottom.removeFromRight (82));
-    bottom.removeFromRight (4);
-    rangeBar.setBounds (bottom.reduced (0, 1));
-    r.removeFromBottom (2);
+    auto r = getLocalBounds().reduced (5, 4);
+    titleArea = r.removeFromTop (18);
+    modeSwitch.setBounds (titleArea.withWidth (22));
 
-    editor.setBounds (r);                         // the envelope takes the title row too
-    titleArea = r.removeFromTop (16);
-    valueArea = titleArea.removeFromRight (titleArea.getWidth() / 2);
-    knob.setBounds (r.withSizeKeepingCentre (r.getWidth(), juce::jmin (22, r.getHeight())));
+    labelArea = r.removeFromBottom (14);
+    valueArea = r.removeFromBottom (14);
+    randomLabelArea = labelArea.removeFromRight (labelArea.getWidth() / 2);
+    randomArea = valueArea.removeFromRight (valueArea.getWidth() / 2);
+    auto right = r.removeFromRight (r.getWidth() / 2);
+    knob.setBounds (r);
+    rangeBar.setBounds (right);
 }

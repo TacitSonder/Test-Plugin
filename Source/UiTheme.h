@@ -9,24 +9,28 @@ namespace theme
 {
     struct Appearance
     {
-        juce::Colour wave   { 0xff2f66ad };
-        juce::Colour waveBg { 0xffe3eefb };
-        juce::Colour window { 0xffececec };
+        juce::Colour wave   { 0xff3b4550 };      // editor waveform
+        juce::Colour waveBg { 0xffa9bccd };      // editor background
+        juce::Colour window { 0xff23272d };
         bool layerColours = false;          // waveforms take the tab's colour instead of `wave`
-        bool pinstripes = true;
-        bool shadow = true;                 // soft shadow under the waveforms
-        bool lucida = true;
+        bool pinstripes = false;
+        bool shadow = false;                // soft shadow under the waveforms
+        bool lucida = false;                // otherwise a condensed face
+        juce::Colour track  { 0xff2f8fe0 };      // timeline waveforms
     };
     inline Appearance appearance;
 
-    // Contents of white panels and controls: always dark.
-    inline const juce::Colour panel   { 0xffffffff };
-    inline const juce::Colour outline { 0xffb4b4b4 };
-    inline const juce::Colour accent  { 0xff3d7edb };
-    inline const juce::Colour text    { 0xff111111 };
-    inline const juce::Colour subtle  { 0xff666666 };
-    inline const juce::Colour warning { 0xffb86e00 };
-    inline const juce::Colour danger  { 0xffc62f2f };
+    inline const juce::Colour panel   { 0xff2d333b };     // modules and lists
+    inline const juce::Colour raised  { 0xff3a414a };
+    inline const juce::Colour outline { 0xff15181c };
+    inline const juce::Colour accent  { 0xff3c6a94 };
+    inline const juce::Colour text    { 0xffd5dbe2 };
+    inline const juce::Colour subtle  { 0xff8f99a6 };
+    inline const juce::Colour warning { 0xffe8e23a };
+    inline const juce::Colour danger  { 0xffc8393f };
+    inline const juce::Colour orange  { 0xfff08a28 };
+    inline const juce::Colour yellow  { 0xffe8e23a };
+    inline const juce::Colour slotNo  { 0xff8cc63f };
 
     inline juce::Colour textOn (juce::Colour fill)      // black or white, whichever reads better
     {
@@ -42,10 +46,26 @@ namespace theme
         return found;
     }
 
+    inline const juce::String& condensedName()
+    {
+        static const juce::String name = []
+        {
+            const auto all = juce::Font::findAllTypefaceNames();
+            for (const auto* n : { "Roboto Condensed", "Avenir Next Condensed", "DIN Condensed", "Arial Narrow" })
+                if (all.contains (n))
+                    return juce::String (n);
+            return juce::String();
+        }();
+        return name;
+    }
+
     inline juce::FontOptions font (float height, int style = juce::Font::plain)
     {
         if (appearance.lucida && hasLucidaGrande())
             return juce::FontOptions ("Lucida Grande", height, style);
+
+        if (condensedName().isNotEmpty())
+            return juce::FontOptions (condensedName(), height + 0.5f, style);
 
         return juce::FontOptions (height, style);
     }
@@ -53,22 +73,27 @@ namespace theme
     // Colour of each layer's tab.
     inline juce::Colour layerColour (int layer)
     {
-        static const juce::Colour colours[] = { juce::Colour (0xffe8961f), juce::Colour (0xff4a70d0),
-                                                juce::Colour (0xffc04858), juce::Colour (0xff4f9a46) };
+        static const juce::Colour colours[] = { juce::Colour (0xfff08a28), juce::Colour (0xff5ac8e8),
+                                                juce::Colour (0xffe86a70), juce::Colour (0xff8cc63f) };
         return colours[layer % 4];
     }
 
     // Waveform and control colour of a cell. The four cells of a tab stay tellable apart.
     inline juce::Colour cellColour (int tab, int cell)
     {
-        const auto base = appearance.layerColours ? layerColour (tab) : appearance.wave;
+        const auto base = appearance.layerColours ? layerColour (tab) : appearance.track;
         switch (cell)
         {
-            case 1:  return base.withRotatedHue (0.10f);
-            case 2:  return base.withRotatedHue (-0.14f);
-            case 3:  return base.withRotatedHue (0.45f);
+            case 1:  return base.withRotatedHue (-0.09f);
+            case 2:  return base.withRotatedHue (0.14f);
+            case 3:  return base.withRotatedHue (-0.22f);
             default: return base;
         }
+    }
+
+    inline juce::Colour editorWave (int tab)
+    {
+        return appearance.layerColours ? layerColour (tab).darker (0.9f) : appearance.wave;
     }
 
     // ---- saved settings ----------------------------------------------------------
@@ -86,11 +111,18 @@ namespace theme
     {
         juce::PropertiesFile f (settingsOptions());
         const Appearance d;
+
+        if (! f.getBoolValue ("look2"))          // colours saved by the previous look would not fit this one
+        {
+            appearance = d;
+            return;
+        }
+
         auto colour = [&f] (const char* key, juce::Colour fallback)
         { return juce::Colour::fromString (f.getValue (key, fallback.toString())); };
         appearance = { colour ("wave", d.wave), colour ("waveBg", d.waveBg), colour ("window", d.window),
                        f.getBoolValue ("layerColours", d.layerColours), f.getBoolValue ("pinstripes", d.pinstripes),
-                       f.getBoolValue ("shadow", d.shadow), f.getBoolValue ("lucida", d.lucida) };
+                       f.getBoolValue ("shadow", d.shadow), f.getBoolValue ("lucida", d.lucida), colour ("track", d.track) };
     }
 
     inline void save()
@@ -103,61 +135,62 @@ namespace theme
         f.setValue ("pinstripes", appearance.pinstripes);
         f.setValue ("shadow", appearance.shadow);
         f.setValue ("lucida", appearance.lucida);
+        f.setValue ("track", appearance.track.toString());
+        f.setValue ("look2", true);
         f.saveIfNeeded();
     }
 
     // ---- drawing -------------------------------------------------------------------
-    // The Aqua "gel": gradient body, darker rim, a highlight in the upper half, a soft drop shadow.
+    // ---- drawing -------------------------------------------------------------------
+    // A flat rack button: dark border, thin light line along the top.
     inline void glass (juce::Graphics& g, juce::Rectangle<float> r, float corner, juce::Colour tint = {}, bool down = false)
     {
-        const bool coloured = ! tint.isTransparent();
-        juce::Path shape;
-        shape.addRoundedRectangle (r, corner);
-
-        g.setColour (juce::Colours::black.withAlpha (0.16f));
-        g.fillPath (shape, juce::AffineTransform::translation (0.0f, 1.2f));
-
-        juce::ColourGradient body (coloured ? tint.darker (0.15f) : juce::Colour (0xffe8e8e8), 0.0f, r.getY(),
-                                   coloured ? tint.brighter (1.3f) : juce::Colours::white, 0.0f, r.getBottom(), false);
-        body.addColour (0.5, coloured ? tint.brighter (0.25f) : juce::Colour (0xffe6e6e6));
-        g.setGradientFill (body);
-        g.fillPath (shape);
-
-        if (down)
-        {
-            g.setColour (juce::Colours::black.withAlpha (0.14f));
-            g.fillPath (shape);
-        }
-
-        const auto shine = r.reduced (juce::jmin (corner * 0.6f, r.getWidth() * 0.2f), 1.2f).withHeight (r.getHeight() * 0.42f);
-        g.setGradientFill ({ juce::Colours::white.withAlpha (0.95f), 0.0f, shine.getY(),
-                             juce::Colours::white.withAlpha (0.15f), 0.0f, shine.getBottom(), false });
-        g.fillRoundedRectangle (shine, juce::jmin (corner * 0.7f, shine.getHeight() * 0.5f));
-
-        g.setColour (coloured ? tint.darker (0.9f).withAlpha (0.9f) : juce::Colour (0xff7d7d7d));
-        g.strokePath (shape, juce::PathStrokeType (1.0f));
+        const auto fill = tint.isTransparent() ? juce::Colour (0xff444c56) : tint;
+        g.setColour (down ? fill.darker (0.3f) : fill);
+        g.fillRoundedRectangle (r, corner);
+        g.setColour (juce::Colours::white.withAlpha (0.14f));
+        g.fillRect (r.getX() + corner, r.getY() + 1.0f, r.getWidth() - 2.0f * corner, 1.0f);
+        g.setColour (outline);
+        g.drawRoundedRectangle (r, corner, 1.0f);
     }
 
     inline void checkBox (juce::Graphics& g, juce::Rectangle<float> box, bool on, bool down = false)
     {
-        glass (g, box, 3.5f, on ? accent : juce::Colour(), down);
+        glass (g, box, 2.0f, on ? accent : juce::Colour (0xff1b1e23), down);
 
         if (on)
         {
-            juce::Path tick;
-            tick.startNewSubPath (box.getX() + box.getWidth() * 0.22f, box.getCentreY());
-            tick.lineTo (box.getX() + box.getWidth() * 0.43f, box.getBottom() - box.getHeight() * 0.24f);
-            tick.lineTo (box.getRight() - box.getWidth() * 0.02f, box.getY() - box.getHeight() * 0.1f);
-            g.setColour (juce::Colours::black);
-            g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (yellow);
+            g.fillRect (box.reduced (4.0f));
         }
     }
 
-    // Waveform lane: lighter at the top, with a thin border.
+    // A module: raised plate with a bevel.
+    inline void module (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour fill = raised)
+    {
+        const auto r = area.toFloat().reduced (0.5f);
+        g.setColour (fill);
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.08f));
+        g.fillRect (r.getX() + 2.0f, r.getY() + 1.0f, r.getWidth() - 4.0f, 1.0f);
+        g.setColour (outline);
+        g.drawRoundedRectangle (r, 3.0f, 1.0f);
+    }
+
+    inline void powerIcon (juce::Graphics& g, juce::Point<float> c, bool on, juce::Colour onColour = danger)
+    {
+        juce::Path p;
+        p.addCentredArc (c.x, c.y, 6.0f, 6.0f, 0.0f, 0.7f, juce::MathConstants<float>::twoPi - 0.7f, true);
+        p.startNewSubPath (c.x, c.y - 8.0f);
+        p.lineTo (c.x, c.y - 2.0f);
+        g.setColour (on ? onColour : juce::Colour (0xff7d8690));
+        g.strokePath (p, juce::PathStrokeType (2.0f));
+    }
+
+    // Editor waveform background.
     inline void lane (juce::Graphics& g, juce::Rectangle<float> r)
     {
-        g.setGradientFill ({ appearance.waveBg.interpolatedWith (juce::Colours::white, appearance.waveBg.getPerceivedBrightness() > 0.5f ? 0.75f : 0.1f), 0.0f, r.getY(),
-                             appearance.waveBg, 0.0f, r.getBottom(), false });
+        g.setColour (appearance.waveBg);
         g.fillRect (r);
     }
 

@@ -8,6 +8,7 @@
 #include "PerfMonitor.h"
 #include "PluginProcessor.h"
 #include "LayerPage.h"
+#include "WaveformView.h"
 #include "PluginEditor.h"
 #include "UiTheme.h"
 #include "Region.h"
@@ -824,7 +825,14 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> ed (r.createEditor());
         auto* target = dynamic_cast<juce::FileDragAndDropTarget*> (ed.get());
         ed->setSize (1200, 860);
-        target->filesDropped ({ p3 }, ed->getWidth() * 3 / 4, 180);          // top right cell = cell 2
+        int dropY = -1;                                  // the second slot of the list
+        int seen = 0;
+        for (auto* c : ed->getChildren())
+            if (auto* page = dynamic_cast<LayerPage*> (c))
+                if (seen++ == 1)
+                    for (int y = 0; y < ed->getHeight() && dropY < 0; ++y)
+                        if (page->containsCell ({ 60, y })) dropY = y + 20;
+        target->filesDropped ({ p3 }, 60, dropY);
         CHECK (pumpUntil ([&] { return r.getLibrary (1).getNumLoaded() == 1; }), "a drop goes to the cell under the mouse");
         const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("editor.png");
         file.deleteFile();
@@ -1065,7 +1073,7 @@ int main()
             juce::PNGImageFormat().writeImageToStream (shot(), out);
         };
         png ("style-default.png");
-        theme::appearance = { juce::Colour (0xffd9780f), juce::Colour (0xff2a2d31), juce::Colour (0xff45484e), false, false, true, false };
+        theme::appearance = { juce::Colour (0xffd9780f), juce::Colour (0xff2a2d31), juce::Colour (0xff45484e), false, false, true, false, juce::Colour (0xffd9780f) };
         theme::save();
         theme::appearance = {};
         theme::load();
@@ -1074,8 +1082,43 @@ int main()
         ed.reset (p.createEditor());
         ed->setSize (900, 680);
         png ("style-dark.png");
-        CHECK (theme::cellColour (0, 0) == juce::Colour (0xffd9780f) && theme::cellColour (0, 1) != theme::cellColour (0, 0), "cells use shades of the waveform colour");
+        CHECK (theme::cellColour (0, 0) == juce::Colour (0xffd9780f) && theme::cellColour (0, 1) != theme::cellColour (0, 0), "cells use shades of the timeline colour");
         theme::appearance = {}; theme::save();
+    }
+
+    std::printf ("[layout] slot list and focused editor\n");
+    {
+        theme::appearance = {}; theme::save();
+        SamplerProcessor p;
+        for (int c = 0; c < 4; ++c) p.getLibrary (c).addFiles ({ c % 2 == 0 ? p3 : p1 });
+        CHECK (pumpUntil ([&] { return p.getLibrary (0).getNumLoaded() == 1 && p.getLibrary (3).getNumLoaded() == 1; }), "four slots loaded");
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        std::vector<LayerPage*> pages;
+        for (auto* c : ed->getChildren()) if (auto* page = dynamic_cast<LayerPage*> (c)) pages.push_back (page);
+        auto png = [&] (const char* name, int w, int h)
+        {
+            ed->setSize (w, h);
+            const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (name);
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            juce::PNGImageFormat().writeImageToStream (ed->createComponentSnapshot (ed->getLocalBounds()), out);
+        };
+        png ("rack-default.png", 1200, 860);
+        auto visibleWaves = [&] { int n = 0; for (auto* page : pages) if (page->isVisible()) for (auto* c : page->getChildren()) if (c->isVisible() && dynamic_cast<WaveformView*> (c)) ++n; return n; };
+        CHECK (visibleWaves() == 1, "only the focused cell has its editor on screen");
+
+        juce::Button* levelEnv = nullptr;
+        for (auto* c : pages[0]->getChildren()) if (auto* b = dynamic_cast<juce::Button*> (c)) if (b->getButtonText() == "Lvl env") levelEnv = b;
+        CHECK (levelEnv != nullptr, "slot has an envelope button");
+        if (levelEnv != nullptr) { levelEnv->onClick(); CHECK (p.getLayer (0).level.isEnvelopeMode(), "it switches the envelope on"); }
+        p.getLayer (0).speed.setRandomRange (3.0f);
+        for (auto* c : ed->getChildren())
+            if (auto* t = dynamic_cast<juce::TabbedButtonBar*> (c)) t->setCurrentTabIndex (3);
+        pumpUntil ([&] { return pages[12]->isVisible(); });
+        for (auto* c : ed->getChildren())
+            if (auto* t = dynamic_cast<juce::TabbedButtonBar*> (c)) { png ("rack-tail.png", 900, 680); t->setCurrentTabIndex (0); }
+        pumpUntil ([&] { return pages[0]->isVisible(); });
+        png ("rack-min.png", 900, 680);
     }
 
     std::printf ("[library] closing while files are still loading\n");

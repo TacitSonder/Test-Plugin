@@ -17,10 +17,12 @@ plays the one selected in its dropdown.
   sideways; double-click = off): LEVEL in +/- dB, SPEED in +/- semitones, around the knob or envelope.
   Burst shots each get new values. With either on, the cell and timeline waveforms show the latest
   shot (file, level, pitch); hover a cell's waveform to see and edit the selected file again.
-* **Style:** the **Style** button sets the waveform colour (or the layer colours), waveform
-  background, window background (with or without pinstripes), waveform shadow and font. Colours have
-  presets and **Custom...**. The choice is saved for all projects. **Lucida Grande** is used when it
-  is installed (macOS); it is not bundled.
+* **Layout:** the four cells of a tab are slots on the left (file, S/M, level fader, undo/redo/clear,
+  envelope switches). The selected slot fills the editor on the right: waveform with S/E markers,
+  SPEED and LEVEL knobs with their Random knobs, burst rate, TAIL options and the envelope panel.
+  Double-click the value under a knob to type it.
+* **Style:** colours of the editor waveform, editor background, timeline waveform and window, plus
+  the font (a condensed face, or Lucida Grande where installed). Saved for all projects.
 * **Drop files** on a cell (several at once is fine). Formats: WAV, AIFF, FLAC, OGG, MP3 (Windows
   also reads other Windows Media formats).
 * **One shot / Burst:** in **Burst**, holding Play (or a MIDI note) retriggers every cell each
